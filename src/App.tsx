@@ -1,0 +1,481 @@
+import { useEffect, useState } from 'react';
+import { Menu, Plus, X } from 'lucide-react';
+import { BackupModal } from './components/BackupModal';
+import { DashboardView } from './components/DashboardView';
+import { LaporanView } from './components/LaporanView';
+import { NotulenView } from './components/NotulenView';
+import { PrintPreviewModal } from './components/PrintPreviewModal';
+import { Sidebar } from './components/Sidebar';
+import { SuratView } from './components/SuratView';
+import {
+  LaporanRapatRecord,
+  ModuleTab,
+  NotulenRecord,
+  PrintDocumentPayload,
+  PuskesmasArchiveStore,
+  StatusRTL,
+  SuratRecord,
+} from './types/archive';
+import {
+  apiDeleteLaporan,
+  apiDeleteNotulen,
+  apiDeleteSurat,
+  apiFetchArchive,
+  apiImportArchive,
+  apiResetArchive,
+  apiSaveLaporan,
+  apiSaveNotulen,
+  apiSaveSurat,
+  apiUpdateRtlStatus,
+} from './utils/apiClient';
+import { loadArchiveStore, saveArchiveStore } from './utils/storage';
+
+const TAB_LABELS: Record<ModuleTab, string> = {
+  dashboard: 'Dasbor Terpadu',
+  notulen: 'Notulen Rapat',
+  laporan: 'Laporan Rapat',
+  surat: 'Arsip Surat',
+};
+
+export default function App() {
+  const [store, setStore] = useState<PuskesmasArchiveStore>(() => loadArchiveStore());
+  const [isLoading, setIsLoading] = useState(true);
+  const [apiError, setApiError] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<ModuleTab>('dashboard');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const [selectedNotulenId, setSelectedNotulenId] = useState<string | null>(null);
+  const [selectedLaporanId, setSelectedLaporanId] = useState<string | null>(null);
+  const [selectedSuratId, setSelectedSuratId] = useState<string | null>(null);
+
+  const [notulenPrefillSurat, setNotulenPrefillSurat] = useState<SuratRecord | null>(null);
+  const [laporanPrefillNotulen, setLaporanPrefillNotulen] = useState<NotulenRecord | null>(null);
+
+  const [notulenCreateSignal, setNotulenCreateSignal] = useState(0);
+  const [laporanCreateSignal, setLaporanCreateSignal] = useState(0);
+  const [suratCreateSignal, setSuratCreateSignal] = useState(0);
+
+  const [printPayload, setPrintPayload] = useState<PrintDocumentPayload | null>(null);
+  const [backupOpen, setBackupOpen] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    apiFetchArchive()
+      .then((remote) => {
+        if (!active) return;
+        setStore(remote);
+        saveArchiveStore(remote);
+        setApiError(null);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setApiError(
+          err instanceof Error
+            ? `Gagal memuat data server (${err.message}). Menampilkan salinan lokal.`
+            : 'Gagal memuat data server. Menampilkan salinan lokal.'
+        );
+      })
+      .finally(() => {
+        if (active) setIsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    saveArchiveStore(store);
+  }, [store]);
+
+  const rtlAktifCount = store.notulen.reduce(
+    (acc, n) => acc + n.tindakLanjut.filter((r) => r.status !== 'Selesai').length,
+    0
+  );
+
+  const handleSaveNotulen = async (record: NotulenRecord) => {
+    setStore((prev) => {
+      const exists = prev.notulen.some((n) => n.id === record.id);
+      const nextNotulen = exists
+        ? prev.notulen.map((n) => (n.id === record.id ? record : n))
+        : [record, ...prev.notulen];
+
+      const nextSurat = record.linkedSuratId
+        ? prev.surat.map((s) =>
+            s.id === record.linkedSuratId ? { ...s, linkedNotulenId: record.id } : s
+          )
+        : prev.surat;
+
+      return { ...prev, notulen: nextNotulen, surat: nextSurat };
+    });
+
+    try {
+      await apiSaveNotulen(record);
+      setApiError(null);
+    } catch (err) {
+      setApiError(err instanceof Error ? err.message : 'Gagal menyimpan notulen ke server D1.');
+    }
+  };
+
+  const handleDeleteNotulen = async (id: string) => {
+    setStore((prev) => ({
+      ...prev,
+      notulen: prev.notulen.filter((n) => n.id !== id),
+      surat: prev.surat.map((s) =>
+        s.linkedNotulenId === id ? { ...s, linkedNotulenId: undefined } : s
+      ),
+      laporan: prev.laporan.map((l) =>
+        l.notulenId === id ? { ...l, notulenId: undefined } : l
+      ),
+    }));
+    if (selectedNotulenId === id) setSelectedNotulenId(null);
+
+    try {
+      await apiDeleteNotulen(id);
+      setApiError(null);
+    } catch (err) {
+      setApiError(err instanceof Error ? err.message : 'Gagal menghapus notulen di server D1.');
+    }
+  };
+
+  const handleSaveLaporan = async (record: LaporanRapatRecord) => {
+    setStore((prev) => {
+      const exists = prev.laporan.some((l) => l.id === record.id);
+      const nextLaporan = exists
+        ? prev.laporan.map((l) => (l.id === record.id ? record : l))
+        : [record, ...prev.laporan];
+      return { ...prev, laporan: nextLaporan };
+    });
+
+    try {
+      await apiSaveLaporan(record);
+      setApiError(null);
+    } catch (err) {
+      setApiError(err instanceof Error ? err.message : 'Gagal menyimpan laporan ke server D1.');
+    }
+  };
+
+  const handleDeleteLaporan = async (id: string) => {
+    setStore((prev) => ({
+      ...prev,
+      laporan: prev.laporan.filter((l) => l.id !== id),
+    }));
+    if (selectedLaporanId === id) setSelectedLaporanId(null);
+
+    try {
+      await apiDeleteLaporan(id);
+      setApiError(null);
+    } catch (err) {
+      setApiError(err instanceof Error ? err.message : 'Gagal menghapus laporan di server D1.');
+    }
+  };
+
+  const handleSaveSurat = async (record: SuratRecord) => {
+    setStore((prev) => {
+      const exists = prev.surat.some((s) => s.id === record.id);
+      const nextSurat = exists
+        ? prev.surat.map((s) => (s.id === record.id ? record : s))
+        : [record, ...prev.surat];
+
+      const nextNotulen = record.linkedNotulenId
+        ? prev.notulen.map((n) =>
+            n.id === record.linkedNotulenId ? { ...n, linkedSuratId: record.id } : n
+          )
+        : prev.notulen;
+
+      return { ...prev, surat: nextSurat, notulen: nextNotulen };
+    });
+
+    try {
+      await apiSaveSurat(record);
+      setApiError(null);
+    } catch (err) {
+      setApiError(err instanceof Error ? err.message : 'Gagal menyimpan surat ke server D1.');
+    }
+  };
+
+  const handleDeleteSurat = async (id: string) => {
+    setStore((prev) => ({
+      ...prev,
+      surat: prev.surat.filter((s) => s.id !== id),
+      notulen: prev.notulen.map((n) =>
+        n.linkedSuratId === id ? { ...n, linkedSuratId: undefined } : n
+      ),
+    }));
+    if (selectedSuratId === id) setSelectedSuratId(null);
+
+    try {
+      await apiDeleteSurat(id);
+      setApiError(null);
+    } catch (err) {
+      setApiError(err instanceof Error ? err.message : 'Gagal menghapus surat di server D1.');
+    }
+  };
+
+  const handleUpdateRtlStatus = async (
+    notulenId: string,
+    rtlId: string,
+    status: StatusRTL
+  ) => {
+    setStore((prev) => ({
+      ...prev,
+      notulen: prev.notulen.map((n) =>
+        n.id === notulenId
+          ? {
+              ...n,
+              updatedAt: new Date().toISOString(),
+              tindakLanjut: n.tindakLanjut.map((rtl) =>
+                rtl.id === rtlId ? { ...rtl, status } : rtl
+              ),
+            }
+          : n
+      ),
+    }));
+
+    try {
+      await apiUpdateRtlStatus(notulenId, rtlId, status);
+      setApiError(null);
+    } catch (err) {
+      setApiError(err instanceof Error ? err.message : 'Gagal memperbarui status RTL di D1.');
+    }
+  };
+
+  const handleImportStore = async (imported: PuskesmasArchiveStore) => {
+    setStore(imported);
+    try {
+      const fresh = await apiImportArchive(imported);
+      setStore(fresh);
+      setApiError(null);
+    } catch (err) {
+      setApiError(err instanceof Error ? err.message : 'Gagal mengimpor data ke server D1.');
+    }
+  };
+
+  const handleResetSample = async () => {
+    try {
+      const fresh = await apiResetArchive();
+      setStore(fresh);
+      setApiError(null);
+    } catch (err) {
+      setApiError(err instanceof Error ? err.message : 'Gagal mengatur ulang data di server D1.');
+    }
+  };
+
+  const handleTriggerQuickCreate = (targetTab: Exclude<ModuleTab, 'dashboard'>) => {
+    setActiveTab(targetTab);
+    if (targetTab === 'notulen') setNotulenCreateSignal((c) => c + 1);
+    if (targetTab === 'laporan') setLaporanCreateSignal((c) => c + 1);
+    if (targetTab === 'surat') setSuratCreateSignal((c) => c + 1);
+  };
+
+  const handleCreateNotulenFromSurat = (surat: SuratRecord) => {
+    setNotulenPrefillSurat(surat);
+    setActiveTab('notulen');
+    setNotulenCreateSignal((c) => c + 1);
+  };
+
+  const handleCreateLaporanFromNotulen = (notulen: NotulenRecord) => {
+    setLaporanPrefillNotulen(notulen);
+    setActiveTab('laporan');
+    setLaporanCreateSignal((c) => c + 1);
+  };
+
+  const primaryActionLabel =
+    activeTab === 'surat'
+      ? 'Catat Surat'
+      : activeTab === 'laporan'
+      ? 'Susun Laporan'
+      : 'Buat Notulen';
+
+  const handlePrimaryHeaderAction = () => {
+    if (activeTab === 'surat') {
+      handleTriggerQuickCreate('surat');
+    } else if (activeTab === 'laporan') {
+      handleTriggerQuickCreate('laporan');
+    } else {
+      handleTriggerQuickCreate('notulen');
+    }
+  };
+
+  return (
+    <div className="flex min-h-screen bg-slate-50 text-slate-900">
+      <Sidebar
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        counts={{
+          notulen: store.notulen.length,
+          laporan: store.laporan.length,
+          surat: store.surat.length,
+          rtlAktif: rtlAktifCount,
+        }}
+        onOpenBackup={() => setBackupOpen(true)}
+        mobileOpen={mobileMenuOpen}
+        onCloseMobile={() => setMobileMenuOpen(false)}
+      />
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="no-print sticky top-0 z-30 flex h-16 items-center justify-between gap-4 border-b border-slate-200 bg-white px-4 sm:px-6 lg:px-8">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              className="rounded-lg p-2 text-slate-600 hover:bg-slate-100 hover:text-slate-900 lg:hidden"
+              aria-label="Buka menu navigasi"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+            <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-sm min-w-0">
+              <span className="hidden font-medium text-slate-500 sm:inline whitespace-nowrap">
+                Puskesmas Kebonagung
+              </span>
+              <span className="hidden text-slate-300 sm:inline" aria-hidden="true">
+                /
+              </span>
+              <span className="truncate font-semibold text-slate-900 whitespace-nowrap">
+                {TAB_LABELS[activeTab]}
+              </span>
+            </nav>
+          </div>
+
+          <button
+            type="button"
+            onClick={handlePrimaryHeaderAction}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-teal-800 whitespace-nowrap shrink-0"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            {primaryActionLabel}
+          </button>
+        </header>
+
+        <main className="no-print mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8">
+          {apiError && (
+            <div className="mb-5 flex items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-900">
+              <span>{apiError}</span>
+              <button
+                type="button"
+                onClick={() => setApiError(null)}
+                className="rounded p-1 text-amber-800 hover:bg-amber-100"
+                aria-label="Tutup pesan galat"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          )}
+
+          {isLoading ? (
+            <div className="space-y-4">
+              <div className="h-10 w-72 animate-pulse rounded-lg bg-slate-200" />
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                {[0, 1, 2, 3].map((i) => (
+                  <div
+                    key={i}
+                    className="h-28 animate-pulse rounded-xl border border-slate-200 bg-white"
+                  />
+                ))}
+              </div>
+              <div className="h-64 animate-pulse rounded-xl border border-slate-200 bg-white" />
+            </div>
+          ) : (
+            <>
+              {activeTab === 'dashboard' && (
+                <DashboardView
+                  notulen={store.notulen}
+                  laporan={store.laporan}
+                  surat={store.surat}
+                  onNavigate={setActiveTab}
+                  onCreateNew={handleTriggerQuickCreate}
+                  onOpenNotulenDetail={(id) => {
+                    setSelectedNotulenId(id);
+                    setActiveTab('notulen');
+                  }}
+                  onOpenLaporanDetail={(id) => {
+                    setSelectedLaporanId(id);
+                    setActiveTab('laporan');
+                  }}
+                  onOpenSuratDetail={(id) => {
+                    setSelectedSuratId(id);
+                    setActiveTab('surat');
+                  }}
+                  onUpdateRtlStatus={handleUpdateRtlStatus}
+                />
+              )}
+
+              {activeTab === 'notulen' && (
+                <NotulenView
+                  records={store.notulen}
+                  suratRecords={store.surat}
+                  selectedId={selectedNotulenId}
+                  onSelectId={setSelectedNotulenId}
+                  prefillFromSurat={notulenPrefillSurat}
+                  onClearPrefill={() => setNotulenPrefillSurat(null)}
+                  forceCreateSignal={notulenCreateSignal}
+                  onSave={handleSaveNotulen}
+                  onDelete={handleDeleteNotulen}
+                  onCreateLaporanFromNotulen={handleCreateLaporanFromNotulen}
+                  onOpenSurat={(suratId) => {
+                    setSelectedSuratId(suratId);
+                    setActiveTab('surat');
+                  }}
+                  onPrint={(id) => setPrintPayload({ type: 'notulen', id })}
+                />
+              )}
+
+              {activeTab === 'laporan' && (
+                <LaporanView
+                  records={store.laporan}
+                  notulenRecords={store.notulen}
+                  selectedId={selectedLaporanId}
+                  onSelectId={setSelectedLaporanId}
+                  prefillFromNotulen={laporanPrefillNotulen}
+                  onClearPrefill={() => setLaporanPrefillNotulen(null)}
+                  forceCreateSignal={laporanCreateSignal}
+                  onSave={handleSaveLaporan}
+                  onDelete={handleDeleteLaporan}
+                  onUpdateRtlStatus={handleUpdateRtlStatus}
+                  onOpenNotulen={(notulenId) => {
+                    setSelectedNotulenId(notulenId);
+                    setActiveTab('notulen');
+                  }}
+                  onPrint={(id) => setPrintPayload({ type: 'laporan', id })}
+                />
+              )}
+
+              {activeTab === 'surat' && (
+                <SuratView
+                  records={store.surat}
+                  notulenRecords={store.notulen}
+                  selectedId={selectedSuratId}
+                  onSelectId={setSelectedSuratId}
+                  forceCreateSignal={suratCreateSignal}
+                  onSave={handleSaveSurat}
+                  onDelete={handleDeleteSurat}
+                  onCreateNotulenFromSurat={handleCreateNotulenFromSurat}
+                  onOpenNotulen={(notulenId) => {
+                    setSelectedNotulenId(notulenId);
+                    setActiveTab('notulen');
+                  }}
+                  onPrint={(id) => setPrintPayload({ type: 'surat', id })}
+                />
+              )}
+            </>
+          )}
+        </main>
+      </div>
+
+      <PrintPreviewModal
+        payload={printPayload}
+        notulenRecords={store.notulen}
+        laporanRecords={store.laporan}
+        suratRecords={store.surat}
+        onClose={() => setPrintPayload(null)}
+      />
+
+      <BackupModal
+        open={backupOpen}
+        store={store}
+        onClose={() => setBackupOpen(false)}
+        onImportStore={handleImportStore}
+        onResetSample={handleResetSample}
+      />
+    </div>
+  );
+}

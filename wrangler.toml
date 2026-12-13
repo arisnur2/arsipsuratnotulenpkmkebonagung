@@ -1,0 +1,16 @@
+name = "arsipsuratnotulenpkmkebonagung"
+main = "worker/index.ts"
+compatibility_date = "2025-09-01"
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "puskesmas_kebonagung_arsip"
+# Ganti database_id dengan ID dari: npx wrangler d1 create puskesmas_kebonagung_arsip
+database_id = "22b670c2-bd39-475f-839c-1b153df9fa43"
+migrations_dir = "migrations"

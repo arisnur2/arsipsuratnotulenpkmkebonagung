@@ -1,0 +1,6 @@
+{
+  "name": "Arsip Surat dan Notulen — Puskesmas Kebonagung",
+  "description": "Sistem terpadu pengelolaan Notulen Rapat, Laporan Rapat, dan Arsip Surat Masuk/Keluar UPTD Puskesmas Kebonagung.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

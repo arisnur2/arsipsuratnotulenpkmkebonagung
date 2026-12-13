@@ -1,0 +1,119 @@
+export type ModuleTab = 'dashboard' | 'notulen' | 'laporan' | 'surat';
+
+export type UnitPuskesmas =
+  | 'Tata Usaha'
+  | 'UKM Esensial'
+  | 'UKM Pengembangan'
+  | 'UKP & Laboratorium'
+  | 'Mutu & Akreditasi'
+  | 'Keuangan & Aset';
+
+export type JenisRapat =
+  | 'Lokakarya Mini Bulanan'
+  | 'Lokakarya Mini Lintas Sektor'
+  | 'Rapat Tinjauan Manajemen & Mutu'
+  | 'Rapat Internal UKP/UKM'
+  | 'Rapat Koordinasi Tata Usaha';
+
+export type StatusNotulen = 'Draf' | 'Disahkan';
+
+export type StatusRTL = 'Belum Mulai' | 'Dalam Proses' | 'Selesai';
+
+export interface TindakLanjutItem {
+  id: string;
+  uraian: string;
+  penanggungJawab: string;
+  unit: UnitPuskesmas;
+  targetTanggal: string;
+  status: StatusRTL;
+}
+
+export interface NotulenRecord {
+  id: string;
+  nomorNotulen: string;
+  judulRapat: string;
+  jenisRapat: JenisRapat;
+  tanggal: string;
+  waktuMulai: string;
+  waktuSelesai: string;
+  tempat: string;
+  pimpinanRapat: string;
+  notulis: string;
+  jumlahPeserta: number;
+  daftarPeserta: string[];
+  agenda: string;
+  pembahasan: string;
+  keputusan: string;
+  tindakLanjut: TindakLanjutItem[];
+  status: StatusNotulen;
+  linkedSuratId?: string;
+  updatedAt: string;
+}
+
+export type StatusVerifikasiLaporan =
+  | 'Menunggu Verifikasi'
+  | 'Disetujui'
+  | 'Perlu Revisi';
+
+export interface LaporanRapatRecord {
+  id: string;
+  nomorLaporan: string;
+  judulLaporan: string;
+  periode: string;
+  tanggalLaporan: string;
+  jenisRapat: JenisRapat;
+  notulenId?: string;
+  penyusun: string;
+  ringkasanEksekutif: string;
+  capaianDanEvaluasi: string;
+  kendalaDanHambatan: string;
+  rekomendasi: string;
+  statusVerifikasi: StatusVerifikasiLaporan;
+  catatanKepala?: string;
+  updatedAt: string;
+}
+
+export type KategoriSurat = 'Surat Masuk' | 'Surat Keluar';
+
+export type JenisSurat =
+  | 'Undangan Rapat'
+  | 'Surat Tugas'
+  | 'Surat Edaran'
+  | 'Laporan Resmi'
+  | 'Nota Dinas'
+  | 'Keputusan Kepala';
+
+export type SifatSurat = 'Biasa' | 'Penting' | 'Segera' | 'Rahasia';
+
+export type StatusSurat = 'Baru' | 'Didisposisikan' | 'Selesai' | 'Diarsipkan';
+
+export interface SuratRecord {
+  id: string;
+  kategori: KategoriSurat;
+  nomorSurat: string;
+  tanggalSurat: string;
+  tanggalCatat: string;
+  pengirimAtauTujuan: string;
+  perihal: string;
+  jenisSurat: JenisSurat;
+  sifat: SifatSurat;
+  unitTerkait: UnitPuskesmas;
+  status: StatusSurat;
+  lokasiArsip: string;
+  disposisi: string;
+  ringkasan: string;
+  linkedNotulenId?: string;
+  updatedAt: string;
+}
+
+export interface PuskesmasArchiveStore {
+  notulen: NotulenRecord[];
+  laporan: LaporanRapatRecord[];
+  surat: SuratRecord[];
+  lastBackupAt?: string;
+}
+
+export interface PrintDocumentPayload {
+  type: 'notulen' | 'laporan' | 'surat';
+  id: string;
+}

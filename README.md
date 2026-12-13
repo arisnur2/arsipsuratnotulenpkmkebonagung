@@ -1,11 +1,41 @@
-<div align="center">
+# Arsip Surat dan Notulen — UPTD Puskesmas Kebonagung
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+Aplikasi terpadu **Notulen Rapat**, **Laporan Rapat**, dan **Arsip Surat** untuk UPTD Puskesmas Kebonagung berbasis React + Vite + Cloudflare Workers + Cloudflare D1 (tanpa R2 dan tanpa Firebase).
 
-  <h1>Built with AI Studio</h2>
+## Struktur Proyek
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+- `src/` — Antarmuka React + Tailwind CSS (Dasbor Terpadu, Notulen Rapat, Laporan Rapat, Arsip Surat, Pratinjau Cetak, dan Ekspor/Cadangan).
+- `worker/` — Backend Cloudflare Worker (`worker/index.ts`) dengan binding `DB` (Cloudflare D1) dan `ASSETS` (`run_worker_first = true`).
+- `migrations/` — Skema SQL D1 (`0001_init.sql`) dan data contoh awal (`0002_seed.sql`).
+- `wrangler.toml` — Konfigurasi Cloudflare Workers + Static Assets + D1.
+- `server.ts` — Server pengembangan lokal (Express + `node:sqlite`) yang menjalankan file migrasi SQL yang sama pada port `3000`.
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+## Persiapan Deploy lewat GitHub ke Cloudflare Workers + D1
 
-</div>
+1. **Buat database D1 di Cloudflare** (cukup sekali):
+   ```bash
+   npx wrangler d1 create puskesmas_kebonagung_arsip
+   ```
+   Salin nilai `database_id` yang muncul, lalu tempelkan pada `wrangler.toml`:
+   ```toml
+   [[d1_databases]]
+   binding = "DB"
+   database_name = "puskesmas_kebonagung_arsip"
+   database_id = "<DATABASE_ID_ANDA>"
+   migrations_dir = "migrations"
+   ```
+
+2. **Dorong kode ke repositori GitHub** Anda.
+
+3. **Hubungkan repositori di Cloudflare Dashboard (Workers & Pages -> Create -> Import a repository)**:
+   - **Build command**:
+     ```bash
+     npm install && npm run build
+     ```
+   - **Deploy command**:
+     ```bash
+     npx wrangler d1 migrations apply puskesmas_kebonagung_arsip --remote && npx wrangler deploy
+     ```
+   - Pastikan Anda menambahkan D1 Binding (`DB` -> `puskesmas_kebonagung_arsip`) bila diminta atau langsung dibaca otomatis dari `wrangler.toml`.
+
+4. Setelah deploy selesai, aplikasi frontend statis (`dist/`) dan seluruh endpoint `/api/*` berjalan pada satu domain Worker dengan `run_worker_first = true`.
