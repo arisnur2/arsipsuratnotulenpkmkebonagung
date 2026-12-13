@@ -312,3 +312,82 @@ export function validateArchiveImportPayload(raw: unknown): { ok: true; data: Pu
     },
   };
 }
+
+export function validateLoginPayload(
+  raw: unknown
+): { ok: true; username: string; password: string } | { ok: false; error: string } {
+  if (!raw || typeof raw !== 'object') {
+    return { ok: false, error: 'Data login tidak valid.' };
+  }
+  const obj = raw as Record<string, unknown>;
+  const username = typeof obj.username === 'string' ? obj.username.trim().toLowerCase() : '';
+  const password = typeof obj.password === 'string' ? obj.password : '';
+
+  if (!username || username.length > 150) {
+    return { ok: false, error: 'Username wajib diisi.' };
+  }
+  if (!password || password.length > 200) {
+    return { ok: false, error: 'Kata sandi wajib diisi.' };
+  }
+  return { ok: true, username, password };
+}
+
+export function validateChangePasswordPayload(
+  raw: unknown
+): { ok: true; currentPassword: string; newPassword: string } | { ok: false; error: string } {
+  if (!raw || typeof raw !== 'object') {
+    return { ok: false, error: 'Data pembaruan sandi tidak valid.' };
+  }
+  const obj = raw as Record<string, unknown>;
+  const currentPassword = typeof obj.currentPassword === 'string' ? obj.currentPassword : '';
+  const newPassword = typeof obj.newPassword === 'string' ? obj.newPassword : '';
+  if (!currentPassword || !newPassword) {
+    return { ok: false, error: 'Kata sandi lama dan baru wajib diisi.' };
+  }
+  if (newPassword.length < 8 || newPassword.length > 200) {
+    return { ok: false, error: 'Kata sandi baru minimal 8 karakter.' };
+  }
+  return { ok: true, currentPassword, newPassword };
+}
+
+export function validateCreateEmployeePayload(raw: unknown):
+  | {
+      ok: true;
+      data: {
+        username: string;
+        namaLengkap: string;
+        jabatan: string;
+        unit: UnitPuskesmas;
+        role: 'admin' | 'staff';
+        password: string;
+      };
+    }
+  | { ok: false; error: string } {
+  if (!raw || typeof raw !== 'object') {
+    return { ok: false, error: 'Data akun karyawan tidak valid.' };
+  }
+  const obj = raw as Record<string, unknown>;
+  const username = typeof obj.username === 'string' ? obj.username.trim().toLowerCase() : '';
+  const namaLengkap = asRequiredString(obj.namaLengkap, 150);
+  const jabatan = asRequiredString(obj.jabatan, 120);
+  const password = typeof obj.password === 'string' ? obj.password : '';
+  const unit = UNIT_SET.has(obj.unit as UnitPuskesmas)
+    ? (obj.unit as UnitPuskesmas)
+    : 'Tata Usaha';
+  const role = obj.role === 'admin' ? 'admin' : 'staff';
+
+  if (!username || username.length > 150 || !username.includes('@')) {
+    return { ok: false, error: 'Username harus berupa alamat email yang valid.' };
+  }
+  if (!namaLengkap || !jabatan) {
+    return { ok: false, error: 'Nama lengkap dan jabatan wajib diisi.' };
+  }
+  if (password.length < 8 || password.length > 200) {
+    return { ok: false, error: 'Kata sandi minimal 8 karakter.' };
+  }
+  return {
+    ok: true,
+    data: { username, namaLengkap, jabatan, unit, role, password },
+  };
+}
+

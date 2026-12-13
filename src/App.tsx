@@ -1,13 +1,16 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Menu, Plus, X } from 'lucide-react';
+import { AccountModal } from './components/AccountModal';
 import { BackupModal } from './components/BackupModal';
 import { DashboardView } from './components/DashboardView';
 import { LaporanView } from './components/LaporanView';
+import { LoginView } from './components/LoginView';
 import { NotulenView } from './components/NotulenView';
 import { PrintPreviewModal } from './components/PrintPreviewModal';
 import { Sidebar } from './components/Sidebar';
 import { SuratView } from './components/SuratView';
-import {
+import type {
+  EmployeeUser,
   LaporanRapatRecord,
   ModuleTab,
   NotulenRecord,
@@ -22,13 +25,21 @@ import {
   apiDeleteSurat,
   apiFetchArchive,
   apiImportArchive,
+  apiLogout,
   apiResetArchive,
   apiSaveLaporan,
   apiSaveNotulen,
   apiSaveSurat,
   apiUpdateRtlStatus,
+  setInMemoryAuthToken,
+  setUnauthorizedHandler,
 } from './utils/apiClient';
-import { loadArchiveStore, saveArchiveStore } from './utils/storage';
+
+const EMPTY_STORE: PuskesmasArchiveStore = {
+  notulen: [],
+  laporan: [],
+  surat: [],
+};
 
 const TAB_LABELS: Record<ModuleTab, string> = {
   dashboard: 'Dasbor Terpadu',
@@ -38,8 +49,9 @@ const TAB_LABELS: Record<ModuleTab, string> = {
 };
 
 export default function App() {
-  const [store, setStore] = useState<PuskesmasArchiveStore>(() => loadArchiveStore());
-  const [isLoading, setIsLoading] = useState(true);
+  const [currentUser, setCurrentUser] = useState<EmployeeUser | null>(null);
+  const [store, setStore] = useState<PuskesmasArchiveStore>(EMPTY_STORE);
+  const [isLoading, setIsLoading] = useState(false);
   const [apiError, setApiError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<ModuleTab>('dashboard');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -57,35 +69,57 @@ export default function App() {
 
   const [printPayload, setPrintPayload] = useState<PrintDocumentPayload | null>(null);
   const [backupOpen, setBackupOpen] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
 
-  useEffect(() => {
-    let active = true;
-    apiFetchArchive()
-      .then((remote) => {
-        if (!active) return;
-        setStore(remote);
-        saveArchiveStore(remote);
-        setApiError(null);
-      })
-      .catch((err) => {
-        if (!active) return;
-        setApiError(
-          err instanceof Error
-            ? `Gagal memuat data server (${err.message}). Menampilkan salinan lokal.`
-            : 'Gagal memuat data server. Menampilkan salinan lokal.'
-        );
-      })
-      .finally(() => {
-        if (active) setIsLoading(false);
-      });
-    return () => {
-      active = false;
-    };
+  const clearSessionState = useCallback(() => {
+    setInMemoryAuthToken(null);
+    setCurrentUser(null);
+    setStore(EMPTY_STORE);
+    setAccountOpen(false);
+    setBackupOpen(false);
+    setPrintPayload(null);
   }, []);
 
   useEffect(() => {
-    saveArchiveStore(store);
-  }, [store]);
+    setUnauthorizedHandler(clearSessionState);
+    return () => setUnauthorizedHandler(null);
+  }, [clearSessionState]);
+
+  const loadArchiveData = useCallback(async () => {
+    setIsLoading(true);
+    try {
+      const remote = await apiFetchArchive();
+      setStore(remote);
+      setApiError(null);
+    } catch (err) {
+      setApiError(
+        err instanceof Error
+          ? err.message
+          : 'Gagal memuat data arsip dari basis data D1.'
+      );
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  const handleLoginSuccess = (token: string, user: EmployeeUser) => {
+    setInMemoryAuthToken(token);
+    setCurrentUser(user);
+    setActiveTab('dashboard');
+    void loadArchiveData();
+  };
+
+  const handleLogout = async () => {
+    try {
+      await apiLogout();
+    } finally {
+      clearSessionState();
+    }
+  };
+
+  if (!currentUser) {
+    return <LoginView onLoginSuccess={handleLoginSuccess} />;
+  }
 
   const rtlAktifCount = store.notulen.reduce(
     (acc, n) => acc + n.tindakLanjut.filter((r) => r.status !== 'Selesai').length,
@@ -240,7 +274,6 @@ export default function App() {
   };
 
   const handleImportStore = async (imported: PuskesmasArchiveStore) => {
-    setStore(imported);
     try {
       const fresh = await apiImportArchive(imported);
       setStore(fresh);
@@ -307,7 +340,10 @@ export default function App() {
           surat: store.surat.length,
           rtlAktif: rtlAktifCount,
         }}
+        currentUser={currentUser}
         onOpenBackup={() => setBackupOpen(true)}
+        onOpenAccount={() => setAccountOpen(true)}
+        onLogout={handleLogout}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
       />
@@ -475,6 +511,12 @@ export default function App() {
         onClose={() => setBackupOpen(false)}
         onImportStore={handleImportStore}
         onResetSample={handleResetSample}
+      />
+
+      <AccountModal
+        open={accountOpen}
+        currentUser={currentUser}
+        onClose={() => setAccountOpen(false)}
       />
     </div>
   );

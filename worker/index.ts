@@ -1,5 +1,6 @@
 import { INITIAL_ARCHIVE_DATA } from '../src/data/initialData';
 import type {
+  EmployeeUser,
   JenisRapat,
   JenisSurat,
   KategoriSurat,
@@ -15,15 +16,27 @@ import type {
   TindakLanjutItem,
   UnitPuskesmas,
 } from '../src/types/archive';
+import {
+  extractBearerToken,
+  generateSessionToken,
+  hashPassword,
+  hashSessionToken,
+  verifyPassword,
+} from './auth';
 import type { D1Database, D1PreparedStatement, WorkerEnv } from './types';
 import {
   isValidId,
   validateArchiveImportPayload,
+  validateChangePasswordPayload,
+  validateCreateEmployeePayload,
   validateLaporanPayload,
+  validateLoginPayload,
   validateNotulenPayload,
   validateRtlStatus,
   validateSuratPayload,
 } from './validation';
+
+const SESSION_DURATION_MS = 7 * 24 * 60 * 60 * 1000;
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -53,6 +66,50 @@ function safeParseStringArray(raw: unknown): string[] {
   } catch {
     return [];
   }
+}
+
+function mapUserRow(row: Record<string, unknown>): EmployeeUser {
+  return {
+    id: String(row.id),
+    username: String(row.username),
+    namaLengkap: String(row.nama_lengkap),
+    jabatan: String(row.jabatan),
+    unit: String(row.unit) as UnitPuskesmas,
+    role: row.role === 'admin' ? 'admin' : 'staff',
+    createdAt: String(row.created_at),
+  };
+}
+
+async function authenticateRequest(
+  request: Request,
+  db: D1Database
+): Promise<{ user: EmployeeUser; tokenHash: string } | null> {
+  const token = extractBearerToken(request.headers.get('Authorization'));
+  if (!token) return null;
+
+  const tokenHash = await hashSessionToken(token);
+  const nowIso = new Date().toISOString();
+
+  const row = await db
+    .prepare(
+      `SELECT u.id, u.username, u.nama_lengkap, u.jabatan, u.unit, u.role, u.created_at, s.expires_at
+       FROM sessions s
+       JOIN users u ON u.id = s.user_id
+       WHERE s.token_hash = ?`
+    )
+    .bind(tokenHash)
+    .first<Record<string, unknown>>();
+
+  if (!row) return null;
+  if (String(row.expires_at) <= nowIso) {
+    await db.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(tokenHash).run();
+    return null;
+  }
+
+  return {
+    user: mapUserRow(row),
+    tokenHash,
+  };
 }
 
 async function fetchFullArchive(db: D1Database): Promise<PuskesmasArchiveStore> {
@@ -347,6 +404,150 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
     return jsonResponse({ ok: true, runtime: 'cloudflare-workers-d1' });
   }
 
+  if (pathname === '/api/auth/login' && method === 'POST') {
+    const body = await readJsonBody(request);
+    const parsed = validateLoginPayload(body);
+    if (!parsed.ok) return jsonResponse({ error: parsed.error }, 400);
+
+    const userRow = await env.DB
+      .prepare('SELECT * FROM users WHERE LOWER(username) = ?')
+      .bind(parsed.username)
+      .first<Record<string, unknown>>();
+
+    if (!userRow || !(await verifyPassword(parsed.password, String(userRow.password_hash)))) {
+      return jsonResponse({ error: 'Username atau kata sandi salah.' }, 401);
+    }
+
+    const token = generateSessionToken();
+    const tokenHash = await hashSessionToken(token);
+    const nowIso = new Date().toISOString();
+    const expiresAt = new Date(Date.now() + SESSION_DURATION_MS).toISOString();
+
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM sessions WHERE expires_at <= ?').bind(nowIso),
+      env.DB
+        .prepare('INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
+        .bind(tokenHash, String(userRow.id), expiresAt, nowIso),
+    ]);
+
+    return jsonResponse({
+      token,
+      user: mapUserRow(userRow),
+    });
+  }
+
+  const session = await authenticateRequest(request, env.DB);
+  if (!session) {
+    return jsonResponse({ error: 'Sesi tidak valid atau telah berakhir. Silakan masuk kembali.' }, 401);
+  }
+
+  if (pathname === '/api/auth/me' && method === 'GET') {
+    return jsonResponse({ user: session.user });
+  }
+
+  if (pathname === '/api/auth/logout' && method === 'POST') {
+    await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(session.tokenHash).run();
+    return jsonResponse({ ok: true });
+  }
+
+  if (pathname === '/api/auth/change-password' && method === 'POST') {
+    const body = await readJsonBody(request);
+    const parsed = validateChangePasswordPayload(body);
+    if (!parsed.ok) return jsonResponse({ error: parsed.error }, 400);
+
+    const userRow = await env.DB
+      .prepare('SELECT password_hash FROM users WHERE id = ?')
+      .bind(session.user.id)
+      .first<{ password_hash: string }>();
+
+    if (!userRow || !(await verifyPassword(parsed.currentPassword, userRow.password_hash))) {
+      return jsonResponse({ error: 'Kata sandi saat ini tidak sesuai.' }, 400);
+    }
+
+    const nextHash = await hashPassword(parsed.newPassword);
+    await env.DB.batch([
+      env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?').bind(nextHash, session.user.id),
+      env.DB
+        .prepare('DELETE FROM sessions WHERE user_id = ? AND token_hash != ?')
+        .bind(session.user.id, session.tokenHash),
+    ]);
+
+    return jsonResponse({ ok: true });
+  }
+
+  if (pathname === '/api/users' && method === 'GET') {
+    if (session.user.role !== 'admin') {
+      return jsonResponse({ error: 'Hanya admin Tata Usaha yang dapat melihat daftar akun.' }, 403);
+    }
+    const res = await env.DB
+      .prepare('SELECT id, username, nama_lengkap, jabatan, unit, role, created_at FROM users ORDER BY created_at ASC')
+      .all<Record<string, unknown>>();
+    return jsonResponse({ users: res.results.map(mapUserRow) });
+  }
+
+  if (pathname === '/api/users' && method === 'POST') {
+    if (session.user.role !== 'admin') {
+      return jsonResponse({ error: 'Hanya admin Tata Usaha yang dapat menambah akun karyawan.' }, 403);
+    }
+    const body = await readJsonBody(request);
+    const parsed = validateCreateEmployeePayload(body);
+    if (!parsed.ok) return jsonResponse({ error: parsed.error }, 400);
+
+    const existing = await env.DB
+      .prepare('SELECT id FROM users WHERE LOWER(username) = ?')
+      .bind(parsed.data.username)
+      .first();
+    if (existing) {
+      return jsonResponse({ error: 'Username email tersebut sudah terdaftar.' }, 409);
+    }
+
+    const id = `usr-${crypto.randomUUID().slice(0, 8)}`;
+    const createdAt = new Date().toISOString();
+    const passwordHash = await hashPassword(parsed.data.password);
+
+    await env.DB
+      .prepare(
+        'INSERT INTO users (id, username, nama_lengkap, jabatan, unit, role, password_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      )
+      .bind(
+        id,
+        parsed.data.username,
+        parsed.data.namaLengkap,
+        parsed.data.jabatan,
+        parsed.data.unit,
+        parsed.data.role,
+        passwordHash,
+        createdAt
+      )
+      .run();
+
+    return jsonResponse({
+      ok: true,
+      user: {
+        id,
+        username: parsed.data.username,
+        namaLengkap: parsed.data.namaLengkap,
+        jabatan: parsed.data.jabatan,
+        unit: parsed.data.unit,
+        role: parsed.data.role,
+        createdAt,
+      },
+    });
+  }
+
+  const userDeleteMatch = pathname.match(/^\/api\/users\/([a-zA-Z0-9_-]+)$/);
+  if (userDeleteMatch && method === 'DELETE') {
+    if (session.user.role !== 'admin') {
+      return jsonResponse({ error: 'Hanya admin Tata Usaha yang dapat menghapus akun.' }, 403);
+    }
+    const targetId = userDeleteMatch[1];
+    if (targetId === session.user.id) {
+      return jsonResponse({ error: 'Tidak dapat menghapus akun yang sedang digunakan.' }, 400);
+    }
+    await env.DB.prepare('DELETE FROM users WHERE id = ?').bind(targetId).run();
+    return jsonResponse({ ok: true });
+  }
+
   if (pathname === '/api/archive' && method === 'GET') {
     const data = await fetchFullArchive(env.DB);
     return jsonResponse(data);
@@ -431,6 +632,9 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
   }
 
   if (pathname === '/api/import' && method === 'POST') {
+    if (session.user.role !== 'admin') {
+      return jsonResponse({ error: 'Hanya admin Tata Usaha yang dapat memulihkan cadangan penuh.' }, 403);
+    }
     const body = await readJsonBody(request);
     const parsed = validateArchiveImportPayload(body);
     if (!parsed.ok) return jsonResponse({ error: parsed.error }, 400);
@@ -440,6 +644,9 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
   }
 
   if (pathname === '/api/reset' && method === 'POST') {
+    if (session.user.role !== 'admin') {
+      return jsonResponse({ error: 'Hanya admin Tata Usaha yang dapat mengatur ulang data contoh.' }, 403);
+    }
     await replaceWholeStore(env.DB, INITIAL_ARCHIVE_DATA);
     const fresh = await fetchFullArchive(env.DB);
     return jsonResponse({ ok: true, data: fresh });

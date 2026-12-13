@@ -1,10 +1,12 @@
 import express from 'express';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createServer as createViteServer } from 'vite';
 import { INITIAL_ARCHIVE_DATA } from './src/data/initialData.ts';
 import type {
+  EmployeeUser,
   JenisRapat,
   JenisSurat,
   KategoriSurat,
@@ -21,14 +23,25 @@ import type {
   UnitPuskesmas,
 } from './src/types/archive.ts';
 import {
+  extractBearerToken,
+  generateSessionToken,
+  hashPassword,
+  hashSessionToken,
+  verifyPassword,
+} from './worker/auth.ts';
+import {
   isValidId,
   validateArchiveImportPayload,
+  validateChangePasswordPayload,
+  validateCreateEmployeePayload,
   validateLaporanPayload,
+  validateLoginPayload,
   validateNotulenPayload,
   validateRtlStatus,
   validateSuratPayload,
 } from './worker/validation.ts';
 
+const SESSION_DURATION_MS = 7 * 24 * 60 * 60 * 1000;
 const ROOT_DIR = process.cwd();
 const LOCAL_DB_DIR = path.resolve(ROOT_DIR, '.local-d1');
 const LOCAL_DB_PATH = path.resolve(LOCAL_DB_DIR, 'puskesmas.sqlite');
@@ -41,20 +54,46 @@ if (!fs.existsSync(LOCAL_DB_DIR)) {
 const db = new DatabaseSync(LOCAL_DB_PATH);
 
 function runLocalMigrations(): void {
-  const initSqlPath = path.resolve(MIGRATIONS_DIR, '0001_init.sql');
-  const seedSqlPath = path.resolve(MIGRATIONS_DIR, '0002_seed.sql');
+  db.exec(
+    'CREATE TABLE IF NOT EXISTS _local_migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL)'
+  );
 
-  if (!initSqlPath.startsWith(MIGRATIONS_DIR + path.sep) || !seedSqlPath.startsWith(MIGRATIONS_DIR + path.sep)) {
-    throw new Error('Invalid migrations path');
+  const hasSuratTable = db
+    .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='surat'")
+    .get();
+  if (hasSuratTable) {
+    const now = new Date().toISOString();
+    db.prepare('INSERT OR IGNORE INTO _local_migrations (name, applied_at) VALUES (?, ?)').run(
+      '0001_init.sql',
+      now
+    );
+    db.prepare('INSERT OR IGNORE INTO _local_migrations (name, applied_at) VALUES (?, ?)').run(
+      '0002_seed.sql',
+      now
+    );
   }
 
-  const initSql = fs.readFileSync(initSqlPath, 'utf-8');
-  db.exec(initSql);
+  const files = fs
+    .readdirSync(MIGRATIONS_DIR)
+    .filter((f) => f.endsWith('.sql'))
+    .sort();
 
-  const countRow = db.prepare('SELECT COUNT(*) AS cnt FROM surat').get() as { cnt?: number } | undefined;
-  if (!countRow || Number(countRow.cnt ?? 0) === 0) {
-    const seedSql = fs.readFileSync(seedSqlPath, 'utf-8');
-    db.exec(seedSql);
+  for (const file of files) {
+    const alreadyApplied = db
+      .prepare('SELECT 1 FROM _local_migrations WHERE name = ?')
+      .get(file);
+    if (alreadyApplied) continue;
+
+    const sqlPath = path.resolve(MIGRATIONS_DIR, file);
+    if (!sqlPath.startsWith(MIGRATIONS_DIR + path.sep)) {
+      throw new Error(`Invalid migration path: ${file}`);
+    }
+    const sql = fs.readFileSync(sqlPath, 'utf-8');
+    db.exec(sql);
+    db.prepare('INSERT INTO _local_migrations (name, applied_at) VALUES (?, ?)').run(
+      file,
+      new Date().toISOString()
+    );
   }
 }
 
@@ -68,6 +107,48 @@ function safeParseStringArray(raw: unknown): string[] {
   } catch {
     return [];
   }
+}
+
+function mapUserRow(row: Record<string, unknown>): EmployeeUser {
+  return {
+    id: String(row.id),
+    username: String(row.username),
+    namaLengkap: String(row.nama_lengkap),
+    jabatan: String(row.jabatan),
+    unit: String(row.unit) as UnitPuskesmas,
+    role: row.role === 'admin' ? 'admin' : 'staff',
+    createdAt: String(row.created_at),
+  };
+}
+
+async function authenticateRequest(
+  req: express.Request
+): Promise<{ user: EmployeeUser; tokenHash: string } | null> {
+  const token = extractBearerToken(req.header('Authorization'));
+  if (!token) return null;
+
+  const tokenHash = await hashSessionToken(token);
+  const nowIso = new Date().toISOString();
+
+  const row = db
+    .prepare(
+      `SELECT u.id, u.username, u.nama_lengkap, u.jabatan, u.unit, u.role, u.created_at, s.expires_at
+       FROM sessions s
+       JOIN users u ON u.id = s.user_id
+       WHERE s.token_hash = ?`
+    )
+    .get(tokenHash) as Record<string, unknown> | undefined;
+
+  if (!row) return null;
+  if (String(row.expires_at) <= nowIso) {
+    db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(tokenHash);
+    return null;
+  }
+
+  return {
+    user: mapUserRow(row),
+    tokenHash,
+  };
 }
 
 function fetchFullArchive(): PuskesmasArchiveStore {
@@ -350,6 +431,18 @@ function replaceWholeStore(store: PuskesmasArchiveStore): void {
   for (const l of store.laporan) upsertLaporan(l);
 }
 
+async function requireAuth(
+  req: express.Request,
+  res: express.Response
+): Promise<{ user: EmployeeUser; tokenHash: string } | null> {
+  const session = await authenticateRequest(req);
+  if (!session) {
+    res.status(401).json({ error: 'Sesi tidak valid atau telah berakhir. Silakan masuk kembali.' });
+    return null;
+  }
+  return session;
+}
+
 async function startServer(): Promise<void> {
   runLocalMigrations();
 
@@ -361,25 +454,176 @@ async function startServer(): Promise<void> {
     res.json({ ok: true, runtime: 'local-sqlite-d1-emulator' });
   });
 
-  app.get('/api/archive', (_req, res) => {
-    res.json(fetchFullArchive());
+  app.post('/api/auth/login', async (req, res) => {
+    const parsed = validateLoginPayload(req.body);
+    if (!parsed.ok) return res.status(400).json({ error: parsed.error });
+
+    const userRow = db
+      .prepare('SELECT * FROM users WHERE LOWER(username) = ?')
+      .get(parsed.username) as Record<string, unknown> | undefined;
+
+    if (!userRow || !(await verifyPassword(parsed.password, String(userRow.password_hash)))) {
+      return res.status(401).json({ error: 'Username atau kata sandi salah.' });
+    }
+
+    const token = generateSessionToken();
+    const tokenHash = await hashSessionToken(token);
+    const nowIso = new Date().toISOString();
+    const expiresAt = new Date(Date.now() + SESSION_DURATION_MS).toISOString();
+
+    db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(nowIso);
+    db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)').run(
+      tokenHash,
+      String(userRow.id),
+      expiresAt,
+      nowIso
+    );
+
+    return res.json({
+      token,
+      user: mapUserRow(userRow),
+    });
   });
 
-  app.post('/api/notulen', (req, res) => {
+  app.get('/api/auth/me', async (req, res) => {
+    const session = await requireAuth(req, res);
+    if (!session) return;
+    return res.json({ user: session.user });
+  });
+
+  app.post('/api/auth/logout', async (req, res) => {
+    const session = await requireAuth(req, res);
+    if (!session) return;
+    db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(session.tokenHash);
+    return res.json({ ok: true });
+  });
+
+  app.post('/api/auth/change-password', async (req, res) => {
+    const session = await requireAuth(req, res);
+    if (!session) return;
+
+    const parsed = validateChangePasswordPayload(req.body);
+    if (!parsed.ok) return res.status(400).json({ error: parsed.error });
+
+    const userRow = db
+      .prepare('SELECT password_hash FROM users WHERE id = ?')
+      .get(session.user.id) as { password_hash: string } | undefined;
+
+    if (!userRow || !(await verifyPassword(parsed.currentPassword, userRow.password_hash))) {
+      return res.status(400).json({ error: 'Kata sandi saat ini tidak sesuai.' });
+    }
+
+    const nextHash = await hashPassword(parsed.newPassword);
+    db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(nextHash, session.user.id);
+    db.prepare('DELETE FROM sessions WHERE user_id = ? AND token_hash != ?').run(
+      session.user.id,
+      session.tokenHash
+    );
+
+    return res.json({ ok: true });
+  });
+
+  app.get('/api/users', async (req, res) => {
+    const session = await requireAuth(req, res);
+    if (!session) return;
+    if (session.user.role !== 'admin') {
+      return res.status(403).json({ error: 'Hanya admin Tata Usaha yang dapat melihat daftar akun.' });
+    }
+    const rows = db
+      .prepare('SELECT id, username, nama_lengkap, jabatan, unit, role, created_at FROM users ORDER BY created_at ASC')
+      .all() as Record<string, unknown>[];
+    return res.json({ users: rows.map(mapUserRow) });
+  });
+
+  app.post('/api/users', async (req, res) => {
+    const session = await requireAuth(req, res);
+    if (!session) return;
+    if (session.user.role !== 'admin') {
+      return res.status(403).json({ error: 'Hanya admin Tata Usaha yang dapat menambah akun karyawan.' });
+    }
+    const parsed = validateCreateEmployeePayload(req.body);
+    if (!parsed.ok) return res.status(400).json({ error: parsed.error });
+
+    const existing = db
+      .prepare('SELECT id FROM users WHERE LOWER(username) = ?')
+      .get(parsed.data.username);
+    if (existing) {
+      return res.status(409).json({ error: 'Username email tersebut sudah terdaftar.' });
+    }
+
+    const id = `usr-${crypto.randomUUID().slice(0, 8)}`;
+    const createdAt = new Date().toISOString();
+    const passwordHash = await hashPassword(parsed.data.password);
+
+    db.prepare(
+      'INSERT INTO users (id, username, nama_lengkap, jabatan, unit, role, password_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(
+      id,
+      parsed.data.username,
+      parsed.data.namaLengkap,
+      parsed.data.jabatan,
+      parsed.data.unit,
+      parsed.data.role,
+      passwordHash,
+      createdAt
+    );
+
+    return res.json({
+      ok: true,
+      user: {
+        id,
+        username: parsed.data.username,
+        namaLengkap: parsed.data.namaLengkap,
+        jabatan: parsed.data.jabatan,
+        unit: parsed.data.unit,
+        role: parsed.data.role,
+        createdAt,
+      },
+    });
+  });
+
+  app.delete('/api/users/:id', async (req, res) => {
+    const session = await requireAuth(req, res);
+    if (!session) return;
+    if (session.user.role !== 'admin') {
+      return res.status(403).json({ error: 'Hanya admin Tata Usaha yang dapat menghapus akun.' });
+    }
+    const targetId = req.params.id;
+    if (!isValidId(targetId)) return res.status(400).json({ error: 'ID tidak valid.' });
+    if (targetId === session.user.id) {
+      return res.status(400).json({ error: 'Tidak dapat menghapus akun yang sedang digunakan.' });
+    }
+    db.prepare('DELETE FROM users WHERE id = ?').run(targetId);
+    return res.json({ ok: true });
+  });
+
+  app.get('/api/archive', async (req, res) => {
+    const session = await requireAuth(req, res);
+    if (!session) return;
+    return res.json(fetchFullArchive());
+  });
+
+  app.post('/api/notulen', async (req, res) => {
+    const session = await requireAuth(req, res);
+    if (!session) return;
     const parsed = validateNotulenPayload(req.body);
     if (!parsed.ok) return res.status(400).json({ error: parsed.error });
     upsertNotulen(parsed.data);
     return res.json({ ok: true, data: parsed.data });
   });
 
-  app.put('/api/notulen', (req, res) => {
+  app.put('/api/notulen', async (req, res) => {
+    const session = await requireAuth(req, res);
+    if (!session) return;
     const parsed = validateNotulenPayload(req.body);
     if (!parsed.ok) return res.status(400).json({ error: parsed.error });
     upsertNotulen(parsed.data);
     return res.json({ ok: true, data: parsed.data });
   });
 
-  app.delete('/api/notulen/:id', (req, res) => {
+  app.delete('/api/notulen/:id', async (req, res) => {
+    const session = await requireAuth(req, res);
+    if (!session) return;
     const { id } = req.params;
     if (!isValidId(id)) return res.status(400).json({ error: 'ID tidak valid.' });
     db.exec('BEGIN');
@@ -396,7 +640,9 @@ async function startServer(): Promise<void> {
     return res.json({ ok: true });
   });
 
-  app.patch('/api/notulen/:id/rtl/:rtlId', (req, res) => {
+  app.patch('/api/notulen/:id/rtl/:rtlId', async (req, res) => {
+    const session = await requireAuth(req, res);
+    if (!session) return;
     const { id, rtlId } = req.params;
     if (!isValidId(id) || !isValidId(rtlId)) {
       return res.status(400).json({ error: 'ID tidak valid.' });
@@ -410,42 +656,54 @@ async function startServer(): Promise<void> {
     return res.json({ ok: true });
   });
 
-  app.post('/api/laporan', (req, res) => {
+  app.post('/api/laporan', async (req, res) => {
+    const session = await requireAuth(req, res);
+    if (!session) return;
     const parsed = validateLaporanPayload(req.body);
     if (!parsed.ok) return res.status(400).json({ error: parsed.error });
     upsertLaporan(parsed.data);
     return res.json({ ok: true, data: parsed.data });
   });
 
-  app.put('/api/laporan', (req, res) => {
+  app.put('/api/laporan', async (req, res) => {
+    const session = await requireAuth(req, res);
+    if (!session) return;
     const parsed = validateLaporanPayload(req.body);
     if (!parsed.ok) return res.status(400).json({ error: parsed.error });
     upsertLaporan(parsed.data);
     return res.json({ ok: true, data: parsed.data });
   });
 
-  app.delete('/api/laporan/:id', (req, res) => {
+  app.delete('/api/laporan/:id', async (req, res) => {
+    const session = await requireAuth(req, res);
+    if (!session) return;
     const { id } = req.params;
     if (!isValidId(id)) return res.status(400).json({ error: 'ID tidak valid.' });
     db.prepare('DELETE FROM laporan WHERE id = ?').run(id);
     return res.json({ ok: true });
   });
 
-  app.post('/api/surat', (req, res) => {
+  app.post('/api/surat', async (req, res) => {
+    const session = await requireAuth(req, res);
+    if (!session) return;
     const parsed = validateSuratPayload(req.body);
     if (!parsed.ok) return res.status(400).json({ error: parsed.error });
     upsertSurat(parsed.data);
     return res.json({ ok: true, data: parsed.data });
   });
 
-  app.put('/api/surat', (req, res) => {
+  app.put('/api/surat', async (req, res) => {
+    const session = await requireAuth(req, res);
+    if (!session) return;
     const parsed = validateSuratPayload(req.body);
     if (!parsed.ok) return res.status(400).json({ error: parsed.error });
     upsertSurat(parsed.data);
     return res.json({ ok: true, data: parsed.data });
   });
 
-  app.delete('/api/surat/:id', (req, res) => {
+  app.delete('/api/surat/:id', async (req, res) => {
+    const session = await requireAuth(req, res);
+    if (!session) return;
     const { id } = req.params;
     if (!isValidId(id)) return res.status(400).json({ error: 'ID tidak valid.' });
     db.exec('BEGIN');
@@ -460,14 +718,24 @@ async function startServer(): Promise<void> {
     return res.json({ ok: true });
   });
 
-  app.post('/api/import', (req, res) => {
+  app.post('/api/import', async (req, res) => {
+    const session = await requireAuth(req, res);
+    if (!session) return;
+    if (session.user.role !== 'admin') {
+      return res.status(403).json({ error: 'Hanya admin Tata Usaha yang dapat memulihkan cadangan penuh.' });
+    }
     const parsed = validateArchiveImportPayload(req.body);
     if (!parsed.ok) return res.status(400).json({ error: parsed.error });
     replaceWholeStore(parsed.data);
     return res.json({ ok: true, data: fetchFullArchive() });
   });
 
-  app.post('/api/reset', (_req, res) => {
+  app.post('/api/reset', async (req, res) => {
+    const session = await requireAuth(req, res);
+    if (!session) return;
+    if (session.user.role !== 'admin') {
+      return res.status(403).json({ error: 'Hanya admin Tata Usaha yang dapat mengatur ulang data contoh.' });
+    }
     replaceWholeStore(INITIAL_ARCHIVE_DATA);
     return res.json({ ok: true, data: fetchFullArchive() });
   });

@@ -117,3 +117,14 @@ export interface PrintDocumentPayload {
   type: 'notulen' | 'laporan' | 'surat';
   id: string;
 }
+
+export interface EmployeeUser {
+  id: string;
+  username: string;
+  namaLengkap: string;
+  jabatan: string;
+  unit: UnitPuskesmas;
+  role: 'admin' | 'staff';
+  createdAt: string;
+}
+

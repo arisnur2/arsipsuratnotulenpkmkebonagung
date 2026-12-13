@@ -1,25 +1,107 @@
 import type {
+  EmployeeUser,
   LaporanRapatRecord,
   NotulenRecord,
   PuskesmasArchiveStore,
   StatusRTL,
   SuratRecord,
+  UnitPuskesmas,
 } from '../types/archive';
 
-async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+let inMemoryAuthToken: string | null = null;
+let unauthorizedHandler: (() => void) | null = null;
+
+export function setInMemoryAuthToken(token: string | null): void {
+  inMemoryAuthToken = token;
+}
+
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  unauthorizedHandler = handler;
+}
+
+async function requestJson<T>(
+  url: string,
+  init?: RequestInit,
+  skipUnauthorizedHook = false
+): Promise<T> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...((init?.headers as Record<string, string> | undefined) ?? {}),
+  };
+
+  if (inMemoryAuthToken) {
+    headers.Authorization = `Bearer ${inMemoryAuthToken}`;
+  }
+
   const res = await fetch(url, {
     ...init,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(init?.headers ?? {}),
-    },
+    headers,
   });
 
   const payload = (await res.json().catch(() => ({}))) as { error?: string } & T;
   if (!res.ok) {
+    if (res.status === 401 && !skipUnauthorizedHook && unauthorizedHandler) {
+      unauthorizedHandler();
+    }
     throw new Error(payload.error || `Gagal memproses permintaan (${res.status}).`);
   }
   return payload;
+}
+
+export async function apiLogin(
+  username: string,
+  password: string
+): Promise<{ token: string; user: EmployeeUser }> {
+  return requestJson<{ token: string; user: EmployeeUser }>(
+    '/api/auth/login',
+    {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    },
+    true
+  );
+}
+
+export async function apiLogout(): Promise<void> {
+  try {
+    await requestJson('/api/auth/logout', { method: 'POST' }, true);
+  } finally {
+    inMemoryAuthToken = null;
+  }
+}
+
+export async function apiChangePassword(
+  currentPassword: string,
+  newPassword: string
+): Promise<void> {
+  await requestJson('/api/auth/change-password', {
+    method: 'POST',
+    body: JSON.stringify({ currentPassword, newPassword }),
+  });
+}
+
+export async function apiListUsers(): Promise<EmployeeUser[]> {
+  const res = await requestJson<{ users: EmployeeUser[] }>('/api/users', { method: 'GET' });
+  return res.users;
+}
+
+export async function apiCreateUser(input: {
+  username: string;
+  namaLengkap: string;
+  jabatan: string;
+  unit: UnitPuskesmas;
+  role: 'admin' | 'staff';
+  password: string;
+}): Promise<EmployeeUser> {
+  const res = await requestJson<{ ok: boolean; user: EmployeeUser }>('/api/users', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  return res.user;
+}
+
+export async function apiDeleteUser(id: string): Promise<void> {
+  await requestJson(`/api/users/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
 
 export async function apiFetchArchive(): Promise<PuskesmasArchiveStore> {
