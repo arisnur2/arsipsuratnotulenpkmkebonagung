@@ -36,6 +36,7 @@ Aplikasi terpadu **Notulen Rapat**, **Laporan Rapat**, dan **Arsip Surat** untuk
      ```bash
      npx wrangler d1 migrations apply puskesmas_kebonagung_arsip --remote && npx wrangler deploy
      ```
+     *(Catatan: jika Anda hanya memakai `npx wrangler deploy`, Worker juga akan membuat tabel D1 dan akun awal karyawan secara otomatis saat permintaan API pertama masuk.)*
    - Pastikan Anda menambahkan D1 Binding (`DB` -> `puskesmas_kebonagung_arsip`) bila diminta atau langsung dibaca otomatis dari `wrangler.toml`.
 
 4. Setelah deploy selesai, aplikasi frontend statis (`dist/`) dan seluruh endpoint `/api/*` berjalan pada satu domain Worker dengan `run_worker_first = true`.

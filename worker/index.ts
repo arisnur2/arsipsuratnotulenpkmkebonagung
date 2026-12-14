@@ -23,6 +23,7 @@ import {
   hashSessionToken,
   verifyPassword,
 } from './auth';
+import { ensureD1Ready } from './bootstrap';
 import type { D1Database, D1PreparedStatement, WorkerEnv } from './types';
 import {
   isValidId,
@@ -395,6 +396,15 @@ async function replaceWholeStore(db: D1Database, store: PuskesmasArchiveStore): 
 }
 
 async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Response> {
+  if (!env || !env.DB) {
+    return jsonResponse(
+      { error: 'Binding database D1 (DB) belum terpasang pada Cloudflare Worker.' },
+      500
+    );
+  }
+
+  await ensureD1Ready(env.DB);
+
   const url = new URL(request.url);
   const { pathname } = url;
   const method = request.method.toUpperCase();
