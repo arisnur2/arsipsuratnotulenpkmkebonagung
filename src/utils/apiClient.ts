@@ -1,10 +1,13 @@
 import type {
   EmployeeUser,
+  LaporanKegiatanRecord,
   LaporanRapatRecord,
   NotulenRecord,
   PuskesmasArchiveStore,
+  PuskesmasProfile,
   StatusRTL,
   SuratRecord,
+  SuratTugasRecord,
   UnitPuskesmas,
 } from '../types/archive';
 
@@ -57,6 +60,71 @@ export async function apiLogin(
     {
       method: 'POST',
       body: JSON.stringify({ username, password }),
+    },
+    true
+  );
+}
+
+export async function apiGetAdminAuthStatus(): Promise<{
+  emailOtpEnabled: boolean;
+  primaryAdminClaimed: boolean;
+  primaryAdminEmail: string;
+}> {
+  return requestJson(
+    '/api/auth/admin/status',
+    { method: 'GET' },
+    true
+  );
+}
+
+export async function apiAdminClaimPassword(
+  email: string,
+  newPassword: string
+): Promise<{ token: string; user: EmployeeUser }> {
+  return requestJson<{ token: string; user: EmployeeUser }>(
+    '/api/auth/admin/claim',
+    {
+      method: 'POST',
+      body: JSON.stringify({ email, newPassword }),
+    },
+    true
+  );
+}
+
+export async function apiAdminLogin(
+  username: string,
+  password: string
+): Promise<{ token: string; user: EmployeeUser }> {
+  return requestJson<{ token: string; user: EmployeeUser }>(
+    '/api/auth/admin/login',
+    {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    },
+    true
+  );
+}
+
+export async function apiAdminRequestOtp(email: string): Promise<{ ok: boolean; message: string }> {
+  return requestJson<{ ok: boolean; message: string }>(
+    '/api/auth/admin/request-otp',
+    {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    },
+    true
+  );
+}
+
+export async function apiAdminVerifyOtp(
+  email: string,
+  code: string
+): Promise<{ token: string; user: EmployeeUser }> {
+  return requestJson<{ token: string; user: EmployeeUser }>(
+    '/api/auth/admin/verify-otp',
+    {
+      method: 'POST',
+      body: JSON.stringify({ email, code }),
     },
     true
   );
@@ -177,3 +245,42 @@ export async function apiResetArchive(): Promise<PuskesmasArchiveStore> {
   });
   return res.data;
 }
+
+export async function apiFetchProfile(): Promise<PuskesmasProfile> {
+  return requestJson<PuskesmasProfile>('/api/profile', { method: 'GET' });
+}
+
+export async function apiSaveProfile(profile: PuskesmasProfile): Promise<PuskesmasProfile> {
+  const res = await requestJson<{ ok: boolean; data: PuskesmasProfile }>('/api/profile', {
+    method: 'PUT',
+    body: JSON.stringify(profile),
+  });
+  return res.data;
+}
+
+export async function apiSaveSuratTugas(record: SuratTugasRecord): Promise<void> {
+  await requestJson('/api/surat-tugas', {
+    method: 'PUT',
+    body: JSON.stringify(record),
+  });
+}
+
+export async function apiDeleteSuratTugas(id: string): Promise<void> {
+  await requestJson(`/api/surat-tugas/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function apiSaveLaporanKegiatan(record: LaporanKegiatanRecord): Promise<void> {
+  await requestJson('/api/laporan-kegiatan', {
+    method: 'PUT',
+    body: JSON.stringify(record),
+  });
+}
+
+export async function apiDeleteLaporanKegiatan(id: string): Promise<void> {
+  await requestJson(`/api/laporan-kegiatan/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+}
+

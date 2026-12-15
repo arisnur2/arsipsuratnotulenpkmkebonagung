@@ -1,29 +1,49 @@
 import { Printer, X } from 'lucide-react';
 import {
+  LaporanKegiatanRecord,
   LaporanRapatRecord,
   NotulenRecord,
   PrintDocumentPayload,
+  PuskesmasProfile,
   SuratRecord,
+  SuratTugasRecord,
 } from '../types/archive';
 import { formatTanggalIndonesia } from '../utils/storage';
 import { PuskesmasEmblem } from './PuskesmasEmblem';
 
 interface PrintPreviewModalProps {
   payload: PrintDocumentPayload | null;
+  profile: PuskesmasProfile;
   notulenRecords: NotulenRecord[];
   laporanRecords: LaporanRapatRecord[];
   suratRecords: SuratRecord[];
+  suratTugasRecords: SuratTugasRecord[];
+  laporanKegiatanRecords: LaporanKegiatanRecord[];
   onClose: () => void;
 }
 
 export function PrintPreviewModal({
   payload,
+  profile,
   notulenRecords,
   laporanRecords,
   suratRecords,
+  suratTugasRecords,
+  laporanKegiatanRecords,
   onClose,
 }: PrintPreviewModalProps) {
   if (!payload) return null;
+
+  const kepalaPuskesmas = profile.pejabat[0];
+  const pejabatTu = profile.pejabat[1];
+  const contactLine = [
+    profile.alamat,
+    profile.telepon ? `Telp. ${profile.telepon}` : '',
+    profile.email,
+    profile.website,
+  ]
+    .filter((v) => v.trim().length > 0)
+    .join(' · ');
 
   const notulen =
     payload.type === 'notulen'
@@ -37,8 +57,16 @@ export function PrintPreviewModal({
     payload.type === 'surat'
       ? suratRecords.find((s) => s.id === payload.id)
       : undefined;
+  const suratTugas =
+    payload.type === 'surat_tugas'
+      ? suratTugasRecords.find((st) => st.id === payload.id)
+      : undefined;
+  const laporanKegiatan =
+    payload.type === 'laporan_kegiatan'
+      ? laporanKegiatanRecords.find((lk) => lk.id === payload.id)
+      : undefined;
 
-  if (!notulen && !laporan && !surat) return null;
+  if (!notulen && !laporan && !surat && !suratTugas && !laporanKegiatan) return null;
 
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 p-4 print:static print:bg-white print:p-0">
@@ -71,14 +99,17 @@ export function PrintPreviewModal({
           <PuskesmasEmblem className="h-14 w-14 shrink-0" />
           <div className="flex-1 text-center">
             <div className="text-xs font-semibold tracking-wide text-slate-700">
-              PEMERINTAH KABUPATEN · DINAS KESEHATAN
+              {profile.namaInstansiInduk}
             </div>
             <div className="text-lg font-bold tracking-tight text-slate-900">
-              UPTD PUSKESMAS KEBONAGUNG
+              {profile.namaPuskesmas}
             </div>
-            <div className="text-xs text-slate-600">
-              Sistem Terpadu Administrasi Persuratan, Notulen, dan Pelaporan Kegiatan
-            </div>
+            {contactLine && (
+              <div className="text-xs text-slate-600">{contactLine}</div>
+            )}
+            {profile.kopSubjudul && (
+              <div className="text-xs text-slate-500">{profile.kopSubjudul}</div>
+            )}
           </div>
         </header>
 
@@ -178,7 +209,9 @@ export function PrintPreviewModal({
                 <div className="mt-16 font-semibold underline">{notulen.pimpinanRapat}</div>
               </div>
               <div>
-                <div>Kebonagung, {formatTanggalIndonesia(notulen.tanggal)}</div>
+                <div>
+                  {profile.kotaWilayah}, {formatTanggalIndonesia(notulen.tanggal)}
+                </div>
                 <div className="font-semibold">Notulis</div>
                 <div className="mt-16 font-semibold underline">{notulen.notulis}</div>
               </div>
@@ -249,13 +282,22 @@ export function PrintPreviewModal({
             <div className="grid grid-cols-2 gap-8 pt-10 text-center text-xs">
               <div>
                 <div>Mengetahui,</div>
-                <div className="font-semibold">Kepala UPTD Puskesmas Kebonagung</div>
-                <div className="mt-16 font-semibold underline">
-                  dr. Hendra Wijaya, M.Kes
+                <div className="font-semibold">
+                  {kepalaPuskesmas?.jabatan || `Kepala ${profile.namaPuskesmas}`}
                 </div>
+                <div className="mt-16 font-semibold underline">
+                  {kepalaPuskesmas?.nama || 'dr. Hendra Wijaya, M.Kes'}
+                </div>
+                {kepalaPuskesmas?.nip && (
+                  <div className="mt-0.5 font-mono text-[11px] text-slate-600">
+                    NIP. {kepalaPuskesmas.nip}
+                  </div>
+                )}
               </div>
               <div>
-                <div>Kebonagung, {formatTanggalIndonesia(laporan.tanggalLaporan)}</div>
+                <div>
+                  {profile.kotaWilayah}, {formatTanggalIndonesia(laporan.tanggalLaporan)}
+                </div>
                 <div className="font-semibold">Penyusun Laporan</div>
                 <div className="mt-16 font-semibold underline">{laporan.penyusun}</div>
               </div>
@@ -330,15 +372,231 @@ export function PrintPreviewModal({
 
             <div className="grid grid-cols-2 gap-8 pt-8 text-center text-xs">
               <div>
-                <div className="font-semibold">Kepala UPTD Puskesmas Kebonagung</div>
-                <div className="mt-16 font-semibold underline">
-                  dr. Hendra Wijaya, M.Kes
+                <div className="font-semibold">
+                  {kepalaPuskesmas?.jabatan || `Kepala ${profile.namaPuskesmas}`}
                 </div>
+                <div className="mt-16 font-semibold underline">
+                  {kepalaPuskesmas?.nama || 'dr. Hendra Wijaya, M.Kes'}
+                </div>
+                {kepalaPuskesmas?.nip && (
+                  <div className="mt-0.5 font-mono text-[11px] text-slate-600">
+                    NIP. {kepalaPuskesmas.nip}
+                  </div>
+                )}
               </div>
               <div>
-                <div>Kebonagung, {formatTanggalIndonesia(surat.tanggalCatat)}</div>
-                <div className="font-semibold">Petugas Tata Usaha / Arsiparis</div>
-                <div className="mt-16 font-semibold underline">Siti Aminah, S.KM</div>
+                <div>
+                  {profile.kotaWilayah}, {formatTanggalIndonesia(surat.tanggalCatat)}
+                </div>
+                <div className="font-semibold">
+                  {pejabatTu?.jabatan || 'Petugas Tata Usaha / Arsiparis'}
+                </div>
+                <div className="mt-16 font-semibold underline">
+                  {pejabatTu?.nama || 'Siti Aminah, S.KM'}
+                </div>
+                {pejabatTu?.nip && (
+                  <div className="mt-0.5 font-mono text-[11px] text-slate-600">
+                    NIP. {pejabatTu.nip}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+        {suratTugas && (
+          <div className="mt-6 space-y-5 text-sm">
+            <div className="text-center">
+              <h2 className="text-base font-bold underline">SURAT PERINTAH TUGAS</h2>
+              <div className="mt-0.5 font-mono text-xs text-slate-600">
+                Nomor: {suratTugas.nomorSuratTugas}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-12 gap-2 text-sm">
+              <div className="col-span-2 font-semibold text-slate-700">Dasar</div>
+              <div className="col-span-10 whitespace-pre-line">
+                : {suratTugas.dasarPenugasan}
+              </div>
+            </div>
+
+            <div className="pt-1 text-center font-bold tracking-wide">
+              MEMERINTAHKAN :
+            </div>
+
+            <div className="space-y-2">
+              <div className="font-semibold text-slate-700">Kepada :</div>
+              <table className="w-full border-collapse border border-slate-300 text-xs">
+                <thead>
+                  <tr className="bg-slate-100">
+                    <th className="border border-slate-300 px-2.5 py-2 text-left w-10">No</th>
+                    <th className="border border-slate-300 px-2.5 py-2 text-left">Nama</th>
+                    <th className="border border-slate-300 px-2.5 py-2 text-left">NIP</th>
+                    <th className="border border-slate-300 px-2.5 py-2 text-left">Pangkat / Gol</th>
+                    <th className="border border-slate-300 px-2.5 py-2 text-left">Jabatan</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {suratTugas.petugas.map((ptg, idx) => (
+                    <tr key={ptg.id}>
+                      <td className="border border-slate-300 px-2.5 py-1.5">{idx + 1}</td>
+                      <td className="border border-slate-300 px-2.5 py-1.5 font-medium">
+                        {ptg.nama}
+                      </td>
+                      <td className="border border-slate-300 px-2.5 py-1.5 font-mono">
+                        {ptg.nip || '-'}
+                      </td>
+                      <td className="border border-slate-300 px-2.5 py-1.5">
+                        {ptg.pangkatGolongan || '-'}
+                      </td>
+                      <td className="border border-slate-300 px-2.5 py-1.5">{ptg.jabatan}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <table className="w-full text-sm">
+              <tbody className="divide-y divide-slate-100">
+                <tr>
+                  <td className="w-44 py-1.5 font-semibold text-slate-700 align-top">Untuk</td>
+                  <td className="py-1.5">: {suratTugas.maksudTugas}</td>
+                </tr>
+                <tr>
+                  <td className="py-1.5 font-semibold text-slate-700">Tempat / Tujuan</td>
+                  <td className="py-1.5">: {suratTugas.tujuanLokasi}</td>
+                </tr>
+                <tr>
+                  <td className="py-1.5 font-semibold text-slate-700">Waktu Pelaksanaan</td>
+                  <td className="py-1.5">
+                    :{' '}
+                    {suratTugas.tanggalMulai === suratTugas.tanggalSelesai
+                      ? formatTanggalIndonesia(suratTugas.tanggalMulai)
+                      : `${formatTanggalIndonesia(suratTugas.tanggalMulai)} s.d. ${formatTanggalIndonesia(suratTugas.tanggalSelesai)}`}
+                  </td>
+                </tr>
+                <tr>
+                  <td className="py-1.5 font-semibold text-slate-700">Kendaraan / Biaya</td>
+                  <td className="py-1.5">: {suratTugas.kendaraanAtauBiaya || '-'}</td>
+                </tr>
+              </tbody>
+            </table>
+
+            <p className="text-xs leading-relaxed text-slate-700">
+              Demikian Surat Perintah Tugas ini dibuat untuk dilaksanakan dengan penuh tanggung jawab dan melaporkan hasilnya setelah selesai bertugas.
+            </p>
+
+            <div className="grid grid-cols-2 gap-8 pt-6 text-center text-xs">
+              <div />
+              <div>
+                <div>
+                  Dikeluarkan di {profile.kotaWilayah}
+                </div>
+                <div>
+                  Pada tanggal {formatTanggalIndonesia(suratTugas.tanggalSurat)}
+                </div>
+                <div className="mt-1 font-semibold">
+                  {suratTugas.pejabatPenandatanganJabatan}
+                </div>
+                <div className="mt-16 font-semibold underline">
+                  {suratTugas.pejabatPenandatanganNama}
+                </div>
+                {suratTugas.pejabatPenandatanganNip && (
+                  <div className="mt-0.5 font-mono text-[11px] text-slate-600">
+                    NIP. {suratTugas.pejabatPenandatanganNip}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {laporanKegiatan && (
+          <div className="mt-6 space-y-5 text-sm">
+            <div className="text-center">
+              <h2 className="text-base font-bold underline">LAPORAN HASIL KEGIATAN</h2>
+              <div className="mt-0.5 font-mono text-xs text-slate-600">
+                Nomor: {laporanKegiatan.nomorLaporan}
+              </div>
+            </div>
+
+            <table className="w-full text-sm">
+              <tbody className="divide-y divide-slate-100">
+                <tr>
+                  <td className="w-44 py-1.5 font-semibold text-slate-700">Judul Kegiatan</td>
+                  <td className="py-1.5">: {laporanKegiatan.judulKegiatan}</td>
+                </tr>
+                <tr>
+                  <td className="py-1.5 font-semibold text-slate-700">Tanggal Pelaksanaan</td>
+                  <td className="py-1.5">
+                    : {formatTanggalIndonesia(laporanKegiatan.tanggalPelaksanaan)}
+                  </td>
+                </tr>
+                <tr>
+                  <td className="py-1.5 font-semibold text-slate-700">Lokasi Kegiatan</td>
+                  <td className="py-1.5">: {laporanKegiatan.lokasiKegiatan}</td>
+                </tr>
+                <tr>
+                  <td className="py-1.5 font-semibold text-slate-700">Unit Terkait</td>
+                  <td className="py-1.5">: {laporanKegiatan.unitTerkait}</td>
+                </tr>
+                <tr>
+                  <td className="py-1.5 font-semibold text-slate-700">Pelaksana</td>
+                  <td className="py-1.5">: {laporanKegiatan.pelaksana}</td>
+                </tr>
+                <tr>
+                  <td className="py-1.5 font-semibold text-slate-700">Sasaran / Peserta</td>
+                  <td className="py-1.5">: {laporanKegiatan.sasaranPeserta || '-'}</td>
+                </tr>
+              </tbody>
+            </table>
+
+            <div>
+              <h3 className="font-bold text-slate-900">1. Latar Belakang</h3>
+              <p className="mt-1 whitespace-pre-line leading-relaxed">
+                {laporanKegiatan.latarBelakang || '-'}
+              </p>
+            </div>
+
+            <div>
+              <h3 className="font-bold text-slate-900">2. Tujuan Kegiatan</h3>
+              <p className="mt-1 whitespace-pre-line leading-relaxed">
+                {laporanKegiatan.tujuanKegiatan || '-'}
+              </p>
+            </div>
+
+            <div>
+              <h3 className="font-bold text-slate-900">3. Hasil Pelaksanaan Kegiatan</h3>
+              <p className="mt-1 whitespace-pre-line leading-relaxed">
+                {laporanKegiatan.hasilKegiatan || '-'}
+              </p>
+            </div>
+
+            <div>
+              <h3 className="font-bold text-slate-900">4. Kendala & Saran Tindak Lanjut</h3>
+              <p className="mt-1 whitespace-pre-line leading-relaxed">
+                {laporanKegiatan.kendalaDanSaran || '-'}
+              </p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-8 pt-10 text-center text-xs">
+              <div>
+                <div>Mengetahui,</div>
+                <div className="font-semibold">{laporanKegiatan.pejabatMengetahuiJabatan}</div>
+                <div className="mt-16 font-semibold underline">
+                  {laporanKegiatan.pejabatMengetahuiNama}
+                </div>
+                {laporanKegiatan.pejabatMengetahuiNip && (
+                  <div className="mt-0.5 font-mono text-[11px] text-slate-600">
+                    NIP. {laporanKegiatan.pejabatMengetahuiNip}
+                  </div>
+                )}
+              </div>
+              <div>
+                <div>
+                  {profile.kotaWilayah}, {formatTanggalIndonesia(laporanKegiatan.tanggalLaporan)}
+                </div>
+                <div className="font-semibold">Pelaksana Kegiatan</div>
+                <div className="mt-16 font-semibold underline">{laporanKegiatan.pelaksana}</div>
               </div>
             </div>
           </div>

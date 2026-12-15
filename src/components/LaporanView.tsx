@@ -15,6 +15,7 @@ import {
   JenisRapat,
   LaporanRapatRecord,
   NotulenRecord,
+  PuskesmasProfile,
   StatusRTL,
   StatusVerifikasiLaporan,
 } from '../types/archive';
@@ -30,6 +31,7 @@ const JENIS_RAPAT_LIST: JenisRapat[] = [
 ];
 
 interface LaporanViewProps {
+  profile: PuskesmasProfile;
   records: LaporanRapatRecord[];
   notulenRecords: NotulenRecord[];
   selectedId: string | null;
@@ -44,9 +46,16 @@ interface LaporanViewProps {
   onPrint: (id: string) => void;
 }
 
-function createEmptyLaporan(fromNotulen?: NotulenRecord | null): LaporanRapatRecord {
+function createEmptyLaporan(
+  fromNotulen: NotulenRecord | null | undefined,
+  profile: PuskesmasProfile
+): LaporanRapatRecord {
   const today = new Date().toISOString().slice(0, 10);
   const seq = String(Math.floor(Math.random() * 80) + 21);
+  const pejabatTu = profile.pejabat[1];
+  const defaultPenyusun = pejabatTu
+    ? `${pejabatTu.nama} (${pejabatTu.jabatan})`
+    : 'Kasubbag Tata Usaha';
   return {
     id: generateId('lap'),
     nomorLaporan: `LAP/0${seq}/PKM-KBA/XII/2026`,
@@ -55,7 +64,7 @@ function createEmptyLaporan(fromNotulen?: NotulenRecord | null): LaporanRapatRec
     tanggalLaporan: today,
     jenisRapat: fromNotulen ? fromNotulen.jenisRapat : 'Lokakarya Mini Bulanan',
     notulenId: fromNotulen?.id,
-    penyusun: fromNotulen ? fromNotulen.notulis : 'Siti Aminah, S.KM (Kasubbag Tata Usaha)',
+    penyusun: fromNotulen ? fromNotulen.notulis : defaultPenyusun,
     ringkasanEksekutif: fromNotulen
       ? `Rapat dilaksanakan pada ${formatTanggalIndonesia(fromNotulen.tanggal)} di ${fromNotulen.tempat} dengan dihadiri oleh ${fromNotulen.jumlahPeserta} peserta. Agenda utama: ${fromNotulen.agenda.replace(/\n/g, '; ')}.`
       : '',
@@ -69,6 +78,7 @@ function createEmptyLaporan(fromNotulen?: NotulenRecord | null): LaporanRapatRec
 }
 
 export function LaporanView({
+  profile,
   records,
   notulenRecords,
   selectedId,
@@ -87,7 +97,7 @@ export function LaporanView({
   const [filterStatus, setFilterStatus] = useState<'Semua' | StatusVerifikasiLaporan>('Semua');
   const [filterRtlStatus, setFilterRtlStatus] = useState<'Semua' | StatusRTL>('Semua');
   const [editingRecord, setEditingRecord] = useState<LaporanRapatRecord | null>(() =>
-    prefillFromNotulen ? createEmptyLaporan(prefillFromNotulen) : null
+    prefillFromNotulen ? createEmptyLaporan(prefillFromNotulen, profile) : null
   );
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [lastSignal, setLastSignal] = useState(forceCreateSignal);
@@ -95,7 +105,7 @@ export function LaporanView({
   if (forceCreateSignal !== lastSignal) {
     setLastSignal(forceCreateSignal);
     setSubMode('laporan');
-    setEditingRecord(createEmptyLaporan(prefillFromNotulen));
+    setEditingRecord(createEmptyLaporan(prefillFromNotulen, profile));
     if (prefillFromNotulen) onClearPrefill();
   }
 
@@ -187,7 +197,7 @@ export function LaporanView({
       <div className="flex flex-col justify-between gap-4 border-b border-slate-200 pb-5 md:flex-row md:items-end">
         <div>
           <h1 className="text-xl font-bold tracking-tight text-slate-900">
-            Laporan Rapat & Tindak Lanjut Puskesmas Kebonagung
+            Laporan Rapat & Tindak Lanjut · {profile.namaPuskesmas}
           </h1>
           <p className="mt-1 text-sm text-slate-600">
             Penyusunan laporan resmi hasil rapat, verifikasi pimpinan, dan pemantauan RTL lintas unit.
@@ -206,7 +216,7 @@ export function LaporanView({
             type="button"
             onClick={() => {
               setSubMode('laporan');
-              setEditingRecord(createEmptyLaporan(null));
+              setEditingRecord(createEmptyLaporan(null, profile));
             }}
             className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-teal-800 whitespace-nowrap shrink-0"
           >
@@ -427,7 +437,7 @@ export function LaporanView({
           </p>
           <button
             type="button"
-            onClick={() => setEditingRecord(createEmptyLaporan(null))}
+            onClick={() => setEditingRecord(createEmptyLaporan(null, profile))}
             className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800"
           >
             <Plus className="h-4 w-4" />

@@ -3,33 +3,46 @@ import { Menu, Plus, X } from 'lucide-react';
 import { AccountModal } from './components/AccountModal';
 import { BackupModal } from './components/BackupModal';
 import { DashboardView } from './components/DashboardView';
+import { LaporanKegiatanView } from './components/LaporanKegiatanView';
 import { LaporanView } from './components/LaporanView';
 import { LoginView } from './components/LoginView';
 import { NotulenView } from './components/NotulenView';
 import { PrintPreviewModal } from './components/PrintPreviewModal';
+import { ProfilView } from './components/ProfilView';
 import { Sidebar } from './components/Sidebar';
+import { SuratTugasView } from './components/SuratTugasView';
 import { SuratView } from './components/SuratView';
+import { INITIAL_PUSKESMAS_PROFILE } from './data/initialData';
 import type {
   EmployeeUser,
+  LaporanKegiatanRecord,
   LaporanRapatRecord,
   ModuleTab,
   NotulenRecord,
   PrintDocumentPayload,
   PuskesmasArchiveStore,
+  PuskesmasProfile,
   StatusRTL,
   SuratRecord,
+  SuratTugasRecord,
 } from './types/archive';
 import {
   apiDeleteLaporan,
+  apiDeleteLaporanKegiatan,
   apiDeleteNotulen,
   apiDeleteSurat,
+  apiDeleteSuratTugas,
   apiFetchArchive,
+  apiFetchProfile,
   apiImportArchive,
   apiLogout,
   apiResetArchive,
   apiSaveLaporan,
+  apiSaveLaporanKegiatan,
   apiSaveNotulen,
+  apiSaveProfile,
   apiSaveSurat,
+  apiSaveSuratTugas,
   apiUpdateRtlStatus,
   setInMemoryAuthToken,
   setUnauthorizedHandler,
@@ -39,6 +52,8 @@ const EMPTY_STORE: PuskesmasArchiveStore = {
   notulen: [],
   laporan: [],
   surat: [],
+  suratTugas: [],
+  laporanKegiatan: [],
 };
 
 const TAB_LABELS: Record<ModuleTab, string> = {
@@ -46,11 +61,15 @@ const TAB_LABELS: Record<ModuleTab, string> = {
   notulen: 'Notulen Rapat',
   laporan: 'Laporan Rapat',
   surat: 'Arsip Surat',
+  surat_tugas: 'Surat Tugas',
+  kegiatan: 'Laporan Kegiatan',
+  profil: 'Profil & Pejabat',
 };
 
 export default function App() {
   const [currentUser, setCurrentUser] = useState<EmployeeUser | null>(null);
   const [store, setStore] = useState<PuskesmasArchiveStore>(EMPTY_STORE);
+  const [profile, setProfile] = useState<PuskesmasProfile>(INITIAL_PUSKESMAS_PROFILE);
   const [isLoading, setIsLoading] = useState(false);
   const [apiError, setApiError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<ModuleTab>('dashboard');
@@ -59,13 +78,19 @@ export default function App() {
   const [selectedNotulenId, setSelectedNotulenId] = useState<string | null>(null);
   const [selectedLaporanId, setSelectedLaporanId] = useState<string | null>(null);
   const [selectedSuratId, setSelectedSuratId] = useState<string | null>(null);
+  const [selectedSuratTugasId, setSelectedSuratTugasId] = useState<string | null>(null);
+  const [selectedLaporanKegiatanId, setSelectedLaporanKegiatanId] = useState<string | null>(null);
 
   const [notulenPrefillSurat, setNotulenPrefillSurat] = useState<SuratRecord | null>(null);
   const [laporanPrefillNotulen, setLaporanPrefillNotulen] = useState<NotulenRecord | null>(null);
+  const [kegiatanPrefillSuratTugas, setKegiatanPrefillSuratTugas] =
+    useState<SuratTugasRecord | null>(null);
 
   const [notulenCreateSignal, setNotulenCreateSignal] = useState(0);
   const [laporanCreateSignal, setLaporanCreateSignal] = useState(0);
   const [suratCreateSignal, setSuratCreateSignal] = useState(0);
+  const [suratTugasCreateSignal, setSuratTugasCreateSignal] = useState(0);
+  const [laporanKegiatanCreateSignal, setLaporanKegiatanCreateSignal] = useState(0);
 
   const [printPayload, setPrintPayload] = useState<PrintDocumentPayload | null>(null);
   const [backupOpen, setBackupOpen] = useState(false);
@@ -75,6 +100,7 @@ export default function App() {
     setInMemoryAuthToken(null);
     setCurrentUser(null);
     setStore(EMPTY_STORE);
+    setProfile(INITIAL_PUSKESMAS_PROFILE);
     setAccountOpen(false);
     setBackupOpen(false);
     setPrintPayload(null);
@@ -88,8 +114,12 @@ export default function App() {
   const loadArchiveData = useCallback(async () => {
     setIsLoading(true);
     try {
-      const remote = await apiFetchArchive();
-      setStore(remote);
+      const [remoteArchive, remoteProfile] = await Promise.all([
+        apiFetchArchive(),
+        apiFetchProfile().catch(() => INITIAL_PUSKESMAS_PROFILE),
+      ]);
+      setStore(remoteArchive);
+      setProfile(remoteProfile);
       setApiError(null);
     } catch (err) {
       setApiError(
@@ -245,6 +275,83 @@ export default function App() {
     }
   };
 
+  const handleSaveSuratTugas = async (record: SuratTugasRecord) => {
+    setStore((prev) => {
+      const currentList = prev.suratTugas ?? [];
+      const exists = currentList.some((st) => st.id === record.id);
+      const nextList = exists
+        ? currentList.map((st) => (st.id === record.id ? record : st))
+        : [record, ...currentList];
+      return { ...prev, suratTugas: nextList };
+    });
+
+    try {
+      await apiSaveSuratTugas(record);
+      setApiError(null);
+    } catch (err) {
+      setApiError(
+        err instanceof Error ? err.message : 'Gagal menyimpan surat tugas ke server D1.'
+      );
+    }
+  };
+
+  const handleDeleteSuratTugas = async (id: string) => {
+    setStore((prev) => ({
+      ...prev,
+      suratTugas: (prev.suratTugas ?? []).filter((st) => st.id !== id),
+      laporanKegiatan: (prev.laporanKegiatan ?? []).map((lk) =>
+        lk.suratTugasId === id ? { ...lk, suratTugasId: undefined } : lk
+      ),
+    }));
+    if (selectedSuratTugasId === id) setSelectedSuratTugasId(null);
+
+    try {
+      await apiDeleteSuratTugas(id);
+      setApiError(null);
+    } catch (err) {
+      setApiError(
+        err instanceof Error ? err.message : 'Gagal menghapus surat tugas di server D1.'
+      );
+    }
+  };
+
+  const handleSaveLaporanKegiatan = async (record: LaporanKegiatanRecord) => {
+    setStore((prev) => {
+      const currentList = prev.laporanKegiatan ?? [];
+      const exists = currentList.some((lk) => lk.id === record.id);
+      const nextList = exists
+        ? currentList.map((lk) => (lk.id === record.id ? record : lk))
+        : [record, ...currentList];
+      return { ...prev, laporanKegiatan: nextList };
+    });
+
+    try {
+      await apiSaveLaporanKegiatan(record);
+      setApiError(null);
+    } catch (err) {
+      setApiError(
+        err instanceof Error ? err.message : 'Gagal menyimpan laporan kegiatan ke server D1.'
+      );
+    }
+  };
+
+  const handleDeleteLaporanKegiatan = async (id: string) => {
+    setStore((prev) => ({
+      ...prev,
+      laporanKegiatan: (prev.laporanKegiatan ?? []).filter((lk) => lk.id !== id),
+    }));
+    if (selectedLaporanKegiatanId === id) setSelectedLaporanKegiatanId(null);
+
+    try {
+      await apiDeleteLaporanKegiatan(id);
+      setApiError(null);
+    } catch (err) {
+      setApiError(
+        err instanceof Error ? err.message : 'Gagal menghapus laporan kegiatan di server D1.'
+      );
+    }
+  };
+
   const handleUpdateRtlStatus = async (
     notulenId: string,
     rtlId: string,
@@ -293,11 +400,19 @@ export default function App() {
     }
   };
 
-  const handleTriggerQuickCreate = (targetTab: Exclude<ModuleTab, 'dashboard'>) => {
+  const handleSaveProfile = async (nextProfile: PuskesmasProfile) => {
+    const saved = await apiSaveProfile(nextProfile);
+    setProfile(saved);
+    setApiError(null);
+  };
+
+  const handleTriggerQuickCreate = (targetTab: Exclude<ModuleTab, 'dashboard' | 'profil'>) => {
     setActiveTab(targetTab);
     if (targetTab === 'notulen') setNotulenCreateSignal((c) => c + 1);
     if (targetTab === 'laporan') setLaporanCreateSignal((c) => c + 1);
     if (targetTab === 'surat') setSuratCreateSignal((c) => c + 1);
+    if (targetTab === 'surat_tugas') setSuratTugasCreateSignal((c) => c + 1);
+    if (targetTab === 'kegiatan') setLaporanKegiatanCreateSignal((c) => c + 1);
   };
 
   const handleCreateNotulenFromSurat = (surat: SuratRecord) => {
@@ -312,11 +427,21 @@ export default function App() {
     setLaporanCreateSignal((c) => c + 1);
   };
 
+  const handleCreateLaporanKegiatanFromSuratTugas = (suratTugas: SuratTugasRecord) => {
+    setKegiatanPrefillSuratTugas(suratTugas);
+    setActiveTab('kegiatan');
+    setLaporanKegiatanCreateSignal((c) => c + 1);
+  };
+
   const primaryActionLabel =
     activeTab === 'surat'
       ? 'Catat Surat'
       : activeTab === 'laporan'
       ? 'Susun Laporan'
+      : activeTab === 'surat_tugas'
+      ? 'Buat Surat Tugas'
+      : activeTab === 'kegiatan'
+      ? 'Susun Kegiatan'
       : 'Buat Notulen';
 
   const handlePrimaryHeaderAction = () => {
@@ -324,10 +449,17 @@ export default function App() {
       handleTriggerQuickCreate('surat');
     } else if (activeTab === 'laporan') {
       handleTriggerQuickCreate('laporan');
+    } else if (activeTab === 'surat_tugas') {
+      handleTriggerQuickCreate('surat_tugas');
+    } else if (activeTab === 'kegiatan') {
+      handleTriggerQuickCreate('kegiatan');
     } else {
       handleTriggerQuickCreate('notulen');
     }
   };
+
+  const suratTugasList = store.suratTugas ?? [];
+  const laporanKegiatanList = store.laporanKegiatan ?? [];
 
   return (
     <div className="flex min-h-screen bg-slate-50 text-slate-900">
@@ -338,9 +470,12 @@ export default function App() {
           notulen: store.notulen.length,
           laporan: store.laporan.length,
           surat: store.surat.length,
+          suratTugas: suratTugasList.length,
+          kegiatan: laporanKegiatanList.length,
           rtlAktif: rtlAktifCount,
         }}
         currentUser={currentUser}
+        namaPuskesmas={profile.namaPuskesmas}
         onOpenBackup={() => setBackupOpen(true)}
         onOpenAccount={() => setAccountOpen(true)}
         onLogout={handleLogout}
@@ -361,7 +496,7 @@ export default function App() {
             </button>
             <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-sm min-w-0">
               <span className="hidden font-medium text-slate-500 sm:inline whitespace-nowrap">
-                Puskesmas Kebonagung
+                {profile.namaPuskesmas}
               </span>
               <span className="hidden text-slate-300 sm:inline" aria-hidden="true">
                 /
@@ -414,9 +549,12 @@ export default function App() {
             <>
               {activeTab === 'dashboard' && (
                 <DashboardView
+                  namaPuskesmas={profile.namaPuskesmas}
                   notulen={store.notulen}
                   laporan={store.laporan}
                   surat={store.surat}
+                  suratTugas={suratTugasList}
+                  laporanKegiatan={laporanKegiatanList}
                   onNavigate={setActiveTab}
                   onCreateNew={handleTriggerQuickCreate}
                   onOpenNotulenDetail={(id) => {
@@ -437,6 +575,7 @@ export default function App() {
 
               {activeTab === 'notulen' && (
                 <NotulenView
+                  profile={profile}
                   records={store.notulen}
                   suratRecords={store.surat}
                   selectedId={selectedNotulenId}
@@ -457,6 +596,7 @@ export default function App() {
 
               {activeTab === 'laporan' && (
                 <LaporanView
+                  profile={profile}
                   records={store.laporan}
                   notulenRecords={store.notulen}
                   selectedId={selectedLaporanId}
@@ -477,6 +617,7 @@ export default function App() {
 
               {activeTab === 'surat' && (
                 <SuratView
+                  namaPuskesmas={profile.namaPuskesmas}
                   records={store.surat}
                   notulenRecords={store.notulen}
                   selectedId={selectedSuratId}
@@ -492,6 +633,58 @@ export default function App() {
                   onPrint={(id) => setPrintPayload({ type: 'surat', id })}
                 />
               )}
+
+              {activeTab === 'surat_tugas' && (
+                <SuratTugasView
+                  profile={profile}
+                  records={suratTugasList}
+                  suratRecords={store.surat}
+                  laporanKegiatanRecords={laporanKegiatanList}
+                  selectedId={selectedSuratTugasId}
+                  onSelectId={setSelectedSuratTugasId}
+                  forceCreateSignal={suratTugasCreateSignal}
+                  onSave={handleSaveSuratTugas}
+                  onDelete={handleDeleteSuratTugas}
+                  onCreateLaporanKegiatanFromSuratTugas={handleCreateLaporanKegiatanFromSuratTugas}
+                  onOpenSurat={(suratId) => {
+                    setSelectedSuratId(suratId);
+                    setActiveTab('surat');
+                  }}
+                  onOpenLaporanKegiatan={(laporanId) => {
+                    setSelectedLaporanKegiatanId(laporanId);
+                    setActiveTab('kegiatan');
+                  }}
+                  onPrint={(id) => setPrintPayload({ type: 'surat_tugas', id })}
+                />
+              )}
+
+              {activeTab === 'kegiatan' && (
+                <LaporanKegiatanView
+                  profile={profile}
+                  records={laporanKegiatanList}
+                  suratTugasRecords={suratTugasList}
+                  selectedId={selectedLaporanKegiatanId}
+                  onSelectId={setSelectedLaporanKegiatanId}
+                  prefillFromSuratTugas={kegiatanPrefillSuratTugas}
+                  onClearPrefill={() => setKegiatanPrefillSuratTugas(null)}
+                  forceCreateSignal={laporanKegiatanCreateSignal}
+                  onSave={handleSaveLaporanKegiatan}
+                  onDelete={handleDeleteLaporanKegiatan}
+                  onOpenSuratTugas={(suratTugasId) => {
+                    setSelectedSuratTugasId(suratTugasId);
+                    setActiveTab('surat_tugas');
+                  }}
+                  onPrint={(id) => setPrintPayload({ type: 'laporan_kegiatan', id })}
+                />
+              )}
+
+              {activeTab === 'profil' && (
+                <ProfilView
+                  profile={profile}
+                  currentUser={currentUser}
+                  onSave={handleSaveProfile}
+                />
+              )}
             </>
           )}
         </main>
@@ -499,9 +692,12 @@ export default function App() {
 
       <PrintPreviewModal
         payload={printPayload}
+        profile={profile}
         notulenRecords={store.notulen}
         laporanRecords={store.laporan}
         suratRecords={store.surat}
+        suratTugasRecords={suratTugasList}
+        laporanKegiatanRecords={laporanKegiatanList}
         onClose={() => setPrintPayload(null)}
       />
 

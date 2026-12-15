@@ -4,8 +4,10 @@ import { PuskesmasArchiveStore } from '../types/archive';
 import {
   exportFullJsonBackup,
   exportLaporanCsv,
+  exportLaporanKegiatanCsv,
   exportNotulenCsv,
   exportSuratCsv,
+  exportSuratTugasCsv,
 } from '../utils/exportUtils';
 
 interface BackupModalProps {
@@ -29,6 +31,9 @@ export function BackupModal({
 
   if (!open) return null;
 
+  const suratTugasList = store.suratTugas ?? [];
+  const laporanKegiatanList = store.laporanKegiatan ?? [];
+
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -46,14 +51,20 @@ export function BackupModal({
           );
           return;
         }
+        const importedSuratTugas = Array.isArray(parsed.suratTugas) ? parsed.suratTugas : [];
+        const importedKegiatan = Array.isArray(parsed.laporanKegiatan)
+          ? parsed.laporanKegiatan
+          : [];
         onImportStore({
           notulen: parsed.notulen,
           laporan: parsed.laporan,
           surat: parsed.surat,
+          suratTugas: importedSuratTugas,
+          laporanKegiatan: importedKegiatan,
           lastBackupAt: parsed.lastBackupAt,
         });
         setStatusMessage(
-          `Berhasil memulihkan ${parsed.notulen.length} notulen, ${parsed.laporan.length} laporan, dan ${parsed.surat.length} surat.`
+          `Berhasil memulihkan ${parsed.notulen.length} notulen, ${parsed.laporan.length} laporan rapat, ${parsed.surat.length} surat, ${importedSuratTugas.length} surat tugas, dan ${importedKegiatan.length} laporan kegiatan.`
         );
       } catch {
         setStatusMessage('Gagal membaca berkas JSON. Periksa kembali file yang dipilih.');
@@ -85,11 +96,11 @@ export function BackupModal({
             <h3 className="text-xs font-semibold text-slate-500">
               Ekspor Spreadsheet (CSV) per Modul
             </h3>
-            <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
               <button
                 type="button"
                 onClick={() => exportNotulenCsv(store.notulen)}
-                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
               >
                 <Download className="h-3.5 w-3.5" />
                 Notulen ({store.notulen.length})
@@ -97,18 +108,34 @@ export function BackupModal({
               <button
                 type="button"
                 onClick={() => exportLaporanCsv(store.laporan)}
-                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
               >
                 <Download className="h-3.5 w-3.5" />
-                Laporan ({store.laporan.length})
+                Laporan Rapat ({store.laporan.length})
               </button>
               <button
                 type="button"
                 onClick={() => exportSuratCsv(store.surat)}
-                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
               >
                 <Download className="h-3.5 w-3.5" />
-                Surat ({store.surat.length})
+                Arsip Surat ({store.surat.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => exportSuratTugasCsv(suratTugasList)}
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Surat Tugas ({suratTugasList.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => exportLaporanKegiatanCsv(laporanKegiatanList)}
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap sm:col-span-2"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Laporan Kegiatan ({laporanKegiatanList.length})
               </button>
             </div>
           </div>
@@ -118,7 +145,7 @@ export function BackupModal({
               Cadangan Penuh (JSON) untuk Transfer Perangkat
             </h3>
             <p className="mt-1 text-xs leading-relaxed text-slate-600">
-              Simpan seluruh data Notulen, Laporan, dan Arsip Surat ke satu file JSON, atau pulihkan dari cadangan sebelumnya.
+              Simpan seluruh data Notulen, Laporan Rapat, Arsip Surat, Surat Tugas, dan Laporan Kegiatan ke satu file JSON, atau pulihkan dari cadangan sebelumnya.
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
               <button

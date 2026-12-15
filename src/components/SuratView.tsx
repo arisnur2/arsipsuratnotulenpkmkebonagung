@@ -42,6 +42,7 @@ const UNIT_LIST: UnitPuskesmas[] = [
 ];
 
 interface SuratViewProps {
+  namaPuskesmas: string;
   records: SuratRecord[];
   notulenRecords: NotulenRecord[];
   selectedId: string | null;
@@ -77,6 +78,7 @@ function createEmptySurat(): SuratRecord {
 }
 
 export function SuratView({
+  namaPuskesmas,
   records,
   notulenRecords,
   selectedId,
@@ -147,7 +149,7 @@ export function SuratView({
       <div className="flex flex-col justify-between gap-4 border-b border-slate-200 pb-5 md:flex-row md:items-end">
         <div>
           <h1 className="text-xl font-bold tracking-tight text-slate-900">
-            Arsip Surat Puskesmas Kebonagung
+            Arsip Surat · {namaPuskesmas}
           </h1>
           <p className="mt-1 text-sm text-slate-600">
             Registrasi surat masuk, surat keluar, lembar disposisi, lokasi ordner, dan tautan rapat.

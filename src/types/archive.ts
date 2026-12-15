@@ -1,4 +1,4 @@
-export type ModuleTab = 'dashboard' | 'notulen' | 'laporan' | 'surat';
+export type ModuleTab = 'dashboard' | 'notulen' | 'laporan' | 'surat' | 'surat_tugas' | 'kegiatan' | 'profil';
 
 export type UnitPuskesmas =
   | 'Tata Usaha'
@@ -106,15 +106,71 @@ export interface SuratRecord {
   updatedAt: string;
 }
 
+export type StatusSuratTugas = 'Draf' | 'Diterbitkan' | 'Selesai';
+
+export interface SuratTugasPetugas {
+  id: string;
+  nama: string;
+  nip: string;
+  pangkatGolongan: string;
+  jabatan: string;
+}
+
+export interface SuratTugasRecord {
+  id: string;
+  nomorSuratTugas: string;
+  tanggalSurat: string;
+  dasarPenugasan: string;
+  maksudTugas: string;
+  tujuanLokasi: string;
+  tanggalMulai: string;
+  tanggalSelesai: string;
+  unitTerkait: UnitPuskesmas;
+  kendaraanAtauBiaya: string;
+  petugas: SuratTugasPetugas[];
+  pejabatPenandatanganNama: string;
+  pejabatPenandatanganJabatan: string;
+  pejabatPenandatanganNip: string;
+  status: StatusSuratTugas;
+  linkedSuratId?: string;
+  updatedAt: string;
+}
+
+export type StatusLaporanKegiatan = 'Draf' | 'Dilaporkan' | 'Diterima';
+
+export interface LaporanKegiatanRecord {
+  id: string;
+  nomorLaporan: string;
+  judulKegiatan: string;
+  tanggalLaporan: string;
+  tanggalPelaksanaan: string;
+  lokasiKegiatan: string;
+  suratTugasId?: string;
+  pelaksana: string;
+  unitTerkait: UnitPuskesmas;
+  sasaranPeserta: string;
+  latarBelakang: string;
+  tujuanKegiatan: string;
+  hasilKegiatan: string;
+  kendalaDanSaran: string;
+  status: StatusLaporanKegiatan;
+  pejabatMengetahuiNama: string;
+  pejabatMengetahuiJabatan: string;
+  pejabatMengetahuiNip: string;
+  updatedAt: string;
+}
+
 export interface PuskesmasArchiveStore {
   notulen: NotulenRecord[];
   laporan: LaporanRapatRecord[];
   surat: SuratRecord[];
+  suratTugas?: SuratTugasRecord[];
+  laporanKegiatan?: LaporanKegiatanRecord[];
   lastBackupAt?: string;
 }
 
 export interface PrintDocumentPayload {
-  type: 'notulen' | 'laporan' | 'surat';
+  type: 'notulen' | 'laporan' | 'surat' | 'surat_tugas' | 'laporan_kegiatan';
   id: string;
 }
 
@@ -126,5 +182,28 @@ export interface EmployeeUser {
   unit: UnitPuskesmas;
   role: 'admin' | 'staff';
   createdAt: string;
+}
+
+export interface PejabatPuskesmas {
+  id: string;
+  jabatan: string;
+  nama: string;
+  nip: string;
+  pangkatGolongan: string;
+  urutan: number;
+}
+
+export interface PuskesmasProfile {
+  namaInstansiInduk: string;
+  namaPuskesmas: string;
+  kodePuskesmas: string;
+  alamat: string;
+  kotaWilayah: string;
+  telepon: string;
+  email: string;
+  website: string;
+  kopSubjudul: string;
+  pejabat: PejabatPuskesmas[];
+  updatedAt: string;
 }
 

@@ -2,15 +2,22 @@ import type {
   JenisRapat,
   JenisSurat,
   KategoriSurat,
+  LaporanKegiatanRecord,
   LaporanRapatRecord,
   NotulenRecord,
+  PejabatPuskesmas,
   PuskesmasArchiveStore,
+  PuskesmasProfile,
   SifatSurat,
+  StatusLaporanKegiatan,
   StatusNotulen,
   StatusRTL,
   StatusSurat,
+  StatusSuratTugas,
   StatusVerifikasiLaporan,
   SuratRecord,
+  SuratTugasPetugas,
+  SuratTugasRecord,
   TindakLanjutItem,
   UnitPuskesmas,
 } from '../src/types/archive';
@@ -56,6 +63,12 @@ const STATUS_SURAT_SET = new Set<StatusSurat>([
   'Didisposisikan',
   'Selesai',
   'Diarsipkan',
+]);
+const STATUS_SURAT_TUGAS_SET = new Set<StatusSuratTugas>(['Draf', 'Diterbitkan', 'Selesai']);
+const STATUS_LAPORAN_KEGIATAN_SET = new Set<StatusLaporanKegiatan>([
+  'Draf',
+  'Dilaporkan',
+  'Diterima',
 ]);
 
 export function isValidId(id: unknown): id is string {
@@ -302,12 +315,38 @@ export function validateArchiveImportPayload(raw: unknown): { ok: true; data: Pu
     laporan.push(res.data);
   }
 
+  const suratTugas: SuratTugasRecord[] = [];
+  if (Array.isArray(obj.suratTugas)) {
+    if (obj.suratTugas.length > 500) {
+      return { ok: false, error: 'Jumlah data surat tugas melebihi batas maksimum (500).' };
+    }
+    for (const item of obj.suratTugas) {
+      const res = validateSuratTugasPayload(item);
+      if (!res.ok) return res;
+      suratTugas.push(res.data);
+    }
+  }
+
+  const laporanKegiatan: LaporanKegiatanRecord[] = [];
+  if (Array.isArray(obj.laporanKegiatan)) {
+    if (obj.laporanKegiatan.length > 500) {
+      return { ok: false, error: 'Jumlah data laporan kegiatan melebihi batas maksimum (500).' };
+    }
+    for (const item of obj.laporanKegiatan) {
+      const res = validateLaporanKegiatanPayload(item);
+      if (!res.ok) return res;
+      laporanKegiatan.push(res.data);
+    }
+  }
+
   return {
     ok: true,
     data: {
       surat,
       notulen,
       laporan,
+      suratTugas,
+      laporanKegiatan,
       lastBackupAt: typeof obj.lastBackupAt === 'string' ? obj.lastBackupAt : undefined,
     },
   };
@@ -391,3 +430,272 @@ export function validateCreateEmployeePayload(raw: unknown):
   };
 }
 
+export function validateAdminClaimPayload(
+  raw: unknown
+): { ok: true; email: string; newPassword: string } | { ok: false; error: string } {
+  if (!raw || typeof raw !== 'object') {
+    return { ok: false, error: 'Data aktivasi admin tidak valid.' };
+  }
+  const obj = raw as Record<string, unknown>;
+  const email = typeof obj.email === 'string' ? obj.email.trim().toLowerCase() : '';
+  const newPassword = typeof obj.newPassword === 'string' ? obj.newPassword : '';
+  if (!email || email.length > 150 || !email.includes('@')) {
+    return { ok: false, error: 'Email admin tidak valid.' };
+  }
+  if (newPassword.length < 8 || newPassword.length > 200) {
+    return { ok: false, error: 'Kata sandi admin minimal 8 karakter.' };
+  }
+  return { ok: true, email, newPassword };
+}
+
+export function validateEmailOtpRequestPayload(
+  raw: unknown
+): { ok: true; email: string } | { ok: false; error: string } {
+  if (!raw || typeof raw !== 'object') {
+    return { ok: false, error: 'Data permintaan kode email tidak valid.' };
+  }
+  const obj = raw as Record<string, unknown>;
+  const email = typeof obj.email === 'string' ? obj.email.trim().toLowerCase() : '';
+  if (!email || email.length > 150 || !email.includes('@')) {
+    return { ok: false, error: 'Masukkan alamat email admin yang valid.' };
+  }
+  return { ok: true, email };
+}
+
+export function validateEmailOtpVerifyPayload(
+  raw: unknown
+): { ok: true; email: string; code: string } | { ok: false; error: string } {
+  if (!raw || typeof raw !== 'object') {
+    return { ok: false, error: 'Data verifikasi kode tidak valid.' };
+  }
+  const obj = raw as Record<string, unknown>;
+  const email = typeof obj.email === 'string' ? obj.email.trim().toLowerCase() : '';
+  const code = typeof obj.code === 'string' ? obj.code.trim() : '';
+  if (!email || email.length > 150 || !email.includes('@')) {
+    return { ok: false, error: 'Email admin tidak valid.' };
+  }
+  if (!/^\d{6}$/.test(code)) {
+    return { ok: false, error: 'Kode verifikasi harus terdiri dari 6 digit angka.' };
+  }
+  return { ok: true, email, code };
+}
+
+export function validatePuskesmasProfilePayload(
+  raw: unknown
+): { ok: true; data: PuskesmasProfile } | { ok: false; error: string } {
+  if (!raw || typeof raw !== 'object') {
+    return { ok: false, error: 'Data profil puskesmas tidak valid.' };
+  }
+  const obj = raw as Record<string, unknown>;
+  const namaInstansiInduk = asRequiredString(obj.namaInstansiInduk, 200);
+  const namaPuskesmas = asRequiredString(obj.namaPuskesmas, 200);
+  const kotaWilayah = asRequiredString(obj.kotaWilayah, 100);
+
+  if (!namaInstansiInduk || !namaPuskesmas || !kotaWilayah) {
+    return {
+      ok: false,
+      error: 'Nama instansi induk, nama puskesmas, dan kota/wilayah wajib diisi.',
+    };
+  }
+
+  const rawPejabat = Array.isArray(obj.pejabat) ? obj.pejabat.slice(0, 50) : null;
+  if (!rawPejabat) {
+    return { ok: false, error: 'Daftar pejabat harus berupa array.' };
+  }
+
+  const pejabat: PejabatPuskesmas[] = [];
+  for (let idx = 0; idx < rawPejabat.length; idx++) {
+    const item = rawPejabat[idx];
+    if (!item || typeof item !== 'object') continue;
+    const p = item as Record<string, unknown>;
+    if (!isValidId(p.id)) {
+      return { ok: false, error: 'ID pejabat tidak valid.' };
+    }
+    const jabatan = asRequiredString(p.jabatan, 150);
+    const nama = asRequiredString(p.nama, 150);
+    if (!jabatan || !nama) {
+      return { ok: false, error: 'Setiap pejabat wajib memiliki jabatan dan nama.' };
+    }
+    const urutanNum = Number(p.urutan);
+    const urutan =
+      Number.isInteger(urutanNum) && urutanNum >= 1 && urutanNum <= 1000 ? urutanNum : idx + 1;
+
+    pejabat.push({
+      id: p.id,
+      jabatan,
+      nama,
+      nip: asBoundedString(p.nip, 60),
+      pangkatGolongan: asBoundedString(p.pangkatGolongan, 80),
+      urutan,
+    });
+  }
+
+  pejabat.sort((a, b) => a.urutan - b.urutan);
+
+  return {
+    ok: true,
+    data: {
+      namaInstansiInduk,
+      namaPuskesmas,
+      kodePuskesmas: asBoundedString(obj.kodePuskesmas, 50),
+      alamat: asBoundedString(obj.alamat, 300),
+      kotaWilayah,
+      telepon: asBoundedString(obj.telepon, 50),
+      email: asBoundedString(obj.email, 150),
+      website: asBoundedString(obj.website, 150),
+      kopSubjudul: asBoundedString(obj.kopSubjudul, 250),
+      pejabat: pejabat.map((item, idx) => ({ ...item, urutan: idx + 1 })),
+      updatedAt: new Date().toISOString(),
+    },
+  };
+}
+
+export function validateSuratTugasPayload(
+  raw: unknown
+): { ok: true; data: SuratTugasRecord } | { ok: false; error: string } {
+  if (!raw || typeof raw !== 'object') {
+    return { ok: false, error: 'Payload surat tugas tidak valid.' };
+  }
+  const obj = raw as Record<string, unknown>;
+  if (!isValidId(obj.id)) return { ok: false, error: 'ID surat tugas tidak valid.' };
+
+  const nomorSuratTugas = asRequiredString(obj.nomorSuratTugas, 120);
+  const tanggalSurat = asRequiredString(obj.tanggalSurat, 20);
+  const maksudTugas = asRequiredString(obj.maksudTugas, 4000);
+  const tujuanLokasi = asRequiredString(obj.tujuanLokasi, 300);
+  const tanggalMulai = asRequiredString(obj.tanggalMulai, 20);
+  const tanggalSelesai = asRequiredString(obj.tanggalSelesai, 20);
+  const pejabatPenandatanganNama = asRequiredString(obj.pejabatPenandatanganNama, 150);
+  const pejabatPenandatanganJabatan = asRequiredString(obj.pejabatPenandatanganJabatan, 150);
+
+  if (
+    !nomorSuratTugas ||
+    !tanggalSurat ||
+    !maksudTugas ||
+    !tujuanLokasi ||
+    !tanggalMulai ||
+    !tanggalSelesai ||
+    !pejabatPenandatanganNama ||
+    !pejabatPenandatanganJabatan
+  ) {
+    return { ok: false, error: 'Kolom wajib surat tugas belum lengkap.' };
+  }
+
+  if (!UNIT_SET.has(obj.unitTerkait as UnitPuskesmas)) {
+    return { ok: false, error: 'Unit terkait surat tugas tidak valid.' };
+  }
+  if (!STATUS_SURAT_TUGAS_SET.has(obj.status as StatusSuratTugas)) {
+    return { ok: false, error: 'Status surat tugas tidak valid.' };
+  }
+
+  const rawPetugas = Array.isArray(obj.petugas) ? obj.petugas.slice(0, 50) : [];
+  const petugas: SuratTugasPetugas[] = [];
+  for (const item of rawPetugas) {
+    if (!item || typeof item !== 'object') continue;
+    const p = item as Record<string, unknown>;
+    if (!isValidId(p.id)) return { ok: false, error: 'ID petugas tidak valid.' };
+    const nama = asRequiredString(p.nama, 150);
+    const jabatan = asRequiredString(p.jabatan, 150);
+    if (!nama || !jabatan) {
+      return { ok: false, error: 'Setiap petugas wajib memiliki nama dan jabatan.' };
+    }
+    petugas.push({
+      id: p.id,
+      nama,
+      nip: asBoundedString(p.nip, 60),
+      pangkatGolongan: asBoundedString(p.pangkatGolongan, 80),
+      jabatan,
+    });
+  }
+
+  if (petugas.length === 0) {
+    return { ok: false, error: 'Surat tugas minimal harus mencantumkan 1 orang petugas.' };
+  }
+
+  return {
+    ok: true,
+    data: {
+      id: obj.id,
+      nomorSuratTugas,
+      tanggalSurat,
+      dasarPenugasan: asBoundedString(obj.dasarPenugasan, 4000),
+      maksudTugas,
+      tujuanLokasi,
+      tanggalMulai,
+      tanggalSelesai,
+      unitTerkait: obj.unitTerkait as UnitPuskesmas,
+      kendaraanAtauBiaya: asBoundedString(obj.kendaraanAtauBiaya, 300),
+      petugas,
+      pejabatPenandatanganNama,
+      pejabatPenandatanganJabatan,
+      pejabatPenandatanganNip: asBoundedString(obj.pejabatPenandatanganNip, 60),
+      status: obj.status as StatusSuratTugas,
+      linkedSuratId: isValidId(obj.linkedSuratId) ? obj.linkedSuratId : undefined,
+      updatedAt: new Date().toISOString(),
+    },
+  };
+}
+
+export function validateLaporanKegiatanPayload(
+  raw: unknown
+): { ok: true; data: LaporanKegiatanRecord } | { ok: false; error: string } {
+  if (!raw || typeof raw !== 'object') {
+    return { ok: false, error: 'Payload laporan kegiatan tidak valid.' };
+  }
+  const obj = raw as Record<string, unknown>;
+  if (!isValidId(obj.id)) return { ok: false, error: 'ID laporan kegiatan tidak valid.' };
+
+  const nomorLaporan = asRequiredString(obj.nomorLaporan, 120);
+  const judulKegiatan = asRequiredString(obj.judulKegiatan, 300);
+  const tanggalLaporan = asRequiredString(obj.tanggalLaporan, 20);
+  const tanggalPelaksanaan = asRequiredString(obj.tanggalPelaksanaan, 20);
+  const lokasiKegiatan = asRequiredString(obj.lokasiKegiatan, 300);
+  const pelaksana = asRequiredString(obj.pelaksana, 300);
+  const pejabatMengetahuiNama = asRequiredString(obj.pejabatMengetahuiNama, 150);
+  const pejabatMengetahuiJabatan = asRequiredString(obj.pejabatMengetahuiJabatan, 150);
+
+  if (
+    !nomorLaporan ||
+    !judulKegiatan ||
+    !tanggalLaporan ||
+    !tanggalPelaksanaan ||
+    !lokasiKegiatan ||
+    !pelaksana ||
+    !pejabatMengetahuiNama ||
+    !pejabatMengetahuiJabatan
+  ) {
+    return { ok: false, error: 'Kolom wajib laporan kegiatan belum lengkap.' };
+  }
+
+  if (!UNIT_SET.has(obj.unitTerkait as UnitPuskesmas)) {
+    return { ok: false, error: 'Unit terkait laporan kegiatan tidak valid.' };
+  }
+  if (!STATUS_LAPORAN_KEGIATAN_SET.has(obj.status as StatusLaporanKegiatan)) {
+    return { ok: false, error: 'Status laporan kegiatan tidak valid.' };
+  }
+
+  return {
+    ok: true,
+    data: {
+      id: obj.id,
+      nomorLaporan,
+      judulKegiatan,
+      tanggalLaporan,
+      tanggalPelaksanaan,
+      lokasiKegiatan,
+      suratTugasId: isValidId(obj.suratTugasId) ? obj.suratTugasId : undefined,
+      pelaksana,
+      unitTerkait: obj.unitTerkait as UnitPuskesmas,
+      sasaranPeserta: asBoundedString(obj.sasaranPeserta, 500),
+      latarBelakang: asBoundedString(obj.latarBelakang, 10000),
+      tujuanKegiatan: asBoundedString(obj.tujuanKegiatan, 5000),
+      hasilKegiatan: asBoundedString(obj.hasilKegiatan, 15000),
+      kendalaDanSaran: asBoundedString(obj.kendalaDanSaran, 10000),
+      status: obj.status as StatusLaporanKegiatan,
+      pejabatMengetahuiNama,
+      pejabatMengetahuiJabatan,
+      pejabatMengetahuiNip: asBoundedString(obj.pejabatMengetahuiNip, 60),
+      updatedAt: new Date().toISOString(),
+    },
+  };
+}

@@ -1,5 +1,8 @@
 import {
+  Briefcase,
+  Building2,
   ClipboardCheck,
+  ClipboardList,
   DatabaseBackup,
   FileText,
   LayoutGrid,
@@ -18,9 +21,12 @@ interface SidebarProps {
     notulen: number;
     laporan: number;
     surat: number;
+    suratTugas: number;
+    kegiatan: number;
     rtlAktif: number;
   };
   currentUser: EmployeeUser;
+  namaPuskesmas: string;
   onOpenBackup: () => void;
   onOpenAccount: () => void;
   onLogout: () => void;
@@ -33,6 +39,7 @@ export function Sidebar({
   onSelectTab,
   counts,
   currentUser,
+  namaPuskesmas,
   onOpenBackup,
   onOpenAccount,
   onLogout,
@@ -74,6 +81,26 @@ export function Sidebar({
       icon: Mail,
       count: counts.surat,
     },
+    {
+      id: 'surat_tugas',
+      label: 'Surat Tugas',
+      sublabel: 'Penugasan dinas & tim',
+      icon: Briefcase,
+      count: counts.suratTugas,
+    },
+    {
+      id: 'kegiatan',
+      label: 'Laporan Kegiatan',
+      sublabel: 'Hasil kegiatan lapangan',
+      icon: ClipboardList,
+      count: counts.kegiatan,
+    },
+    {
+      id: 'profil',
+      label: 'Profil & Pejabat',
+      sublabel: 'Data puskesmas & pejabat',
+      icon: Building2,
+    },
   ];
 
   const handleSelect = (tab: ModuleTab) => {
@@ -104,7 +131,7 @@ export function Sidebar({
                 Arsip Surat & Notulen
               </div>
               <div className="truncate text-xs text-slate-500">
-                UPTD Puskesmas Kebonagung
+                {namaPuskesmas}
               </div>
             </div>
           </div>

@@ -15,6 +15,7 @@ import {
 import {
   JenisRapat,
   NotulenRecord,
+  PuskesmasProfile,
   StatusNotulen,
   StatusRTL,
   SuratRecord,
@@ -42,6 +43,7 @@ const UNIT_LIST: UnitPuskesmas[] = [
 ];
 
 interface NotulenViewProps {
+  profile: PuskesmasProfile;
   records: NotulenRecord[];
   suratRecords: SuratRecord[];
   selectedId: string | null;
@@ -56,9 +58,16 @@ interface NotulenViewProps {
   onPrint: (id: string) => void;
 }
 
-function createEmptyNotulen(fromSurat?: SuratRecord | null): NotulenRecord {
+function createEmptyNotulen(
+  fromSurat: SuratRecord | null | undefined,
+  profile: PuskesmasProfile
+): NotulenRecord {
   const today = new Date().toISOString().slice(0, 10);
   const seq = String(Math.floor(Math.random() * 90) + 10);
+  const kepala = profile.pejabat[0];
+  const tu = profile.pejabat[1];
+  const defaultPimpinan = kepala ? `${kepala.nama} (${kepala.jabatan})` : 'Kepala Puskesmas';
+  const defaultNotulis = tu ? tu.nama : 'Kasubbag Tata Usaha';
   return {
     id: generateId('not'),
     nomorNotulen: `NOT/0${seq}/PKM-KBA/XII/2026`,
@@ -67,9 +76,9 @@ function createEmptyNotulen(fromSurat?: SuratRecord | null): NotulenRecord {
     tanggal: today,
     waktuMulai: '09:00',
     waktuSelesai: '11:00',
-    tempat: 'Aula Pertemuan UPTD Puskesmas Kebonagung',
-    pimpinanRapat: 'dr. Hendra Wijaya, M.Kes (Kepala Puskesmas)',
-    notulis: 'Siti Aminah, S.KM',
+    tempat: `Aula Pertemuan ${profile.namaPuskesmas}`,
+    pimpinanRapat: defaultPimpinan,
+    notulis: defaultNotulis,
     jumlahPeserta: 15,
     daftarPeserta: ['Kepala Puskesmas', 'Kasubbag Tata Usaha', 'Koordinator Program'],
     agenda: fromSurat ? `Tindak lanjut ${fromSurat.perihal}` : '',
@@ -83,6 +92,7 @@ function createEmptyNotulen(fromSurat?: SuratRecord | null): NotulenRecord {
 }
 
 export function NotulenView({
+  profile,
   records,
   suratRecords,
   selectedId,
@@ -100,7 +110,7 @@ export function NotulenView({
   const [filterStatus, setFilterStatus] = useState<'Semua' | StatusNotulen>('Semua');
   const [filterJenis, setFilterJenis] = useState<'Semua' | JenisRapat>('Semua');
   const [editingRecord, setEditingRecord] = useState<NotulenRecord | null>(() =>
-    prefillFromSurat ? createEmptyNotulen(prefillFromSurat) : null
+    prefillFromSurat ? createEmptyNotulen(prefillFromSurat, profile) : null
   );
   const [pesertaText, setPesertaText] = useState<string>(() =>
     prefillFromSurat
@@ -112,7 +122,7 @@ export function NotulenView({
 
   if (forceCreateSignal !== lastSignal) {
     setLastSignal(forceCreateSignal);
-    const fresh = createEmptyNotulen(prefillFromSurat);
+    const fresh = createEmptyNotulen(prefillFromSurat, profile);
     setEditingRecord(fresh);
     setPesertaText(fresh.daftarPeserta.join(', '));
     if (prefillFromSurat) onClearPrefill();
@@ -145,7 +155,7 @@ export function NotulenView({
   }, [records, selectedId, filteredRecords]);
 
   const startCreate = (fromSurat?: SuratRecord | null) => {
-    const draft = createEmptyNotulen(fromSurat);
+    const draft = createEmptyNotulen(fromSurat, profile);
     setEditingRecord(draft);
     setPesertaText(draft.daftarPeserta.join(', '));
     if (fromSurat) onClearPrefill();
@@ -224,7 +234,7 @@ export function NotulenView({
       <div className="flex flex-col justify-between gap-4 border-b border-slate-200 pb-5 md:flex-row md:items-end">
         <div>
           <h1 className="text-xl font-bold tracking-tight text-slate-900">
-            Notulen Rapat Puskesmas Kebonagung
+            Notulen Rapat · {profile.namaPuskesmas}
           </h1>
           <p className="mt-1 text-sm text-slate-600">
             Pencatatan berita acara, daftar hadir, keputusan rapat, dan rencana tindak lanjut unit.

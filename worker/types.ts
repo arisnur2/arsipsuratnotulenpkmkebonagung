@@ -24,4 +24,7 @@ export interface AssetsFetcher {
 export interface WorkerEnv {
   DB: D1Database;
   ASSETS: AssetsFetcher;
+  RESEND_API_KEY?: string;
+  EMAIL_FROM?: string;
+  ADMIN_PASSCODE?: string;
 }

@@ -1,4 +1,9 @@
-import { PuskesmasArchiveStore } from '../types/archive';
+import {
+  LaporanKegiatanRecord,
+  PuskesmasArchiveStore,
+  PuskesmasProfile,
+  SuratTugasRecord,
+} from '../types/archive';
 
 export const INITIAL_ARCHIVE_DATA: PuskesmasArchiveStore = {
   surat: [
@@ -324,3 +329,148 @@ export const INITIAL_ARCHIVE_DATA: PuskesmasArchiveStore = {
     },
   ],
 };
+
+export const INITIAL_PUSKESMAS_PROFILE: PuskesmasProfile = {
+  namaInstansiInduk: 'PEMERINTAH KABUPATEN · DINAS KESEHATAN',
+  namaPuskesmas: 'UPTD PUSKESMAS KEBONAGUNG',
+  kodePuskesmas: 'P3501040101',
+  alamat: 'Jl. Raya Kebonagung No. 45, Kec. Kebonagung',
+  kotaWilayah: 'Kebonagung',
+  telepon: '(0357) 881234',
+  email: 'kebonagung.tu@gmail.com',
+  website: 'puskesmas-kebonagung.go.id',
+  kopSubjudul: 'Sistem Terpadu Administrasi Persuratan, Notulen, dan Pelaporan Kegiatan',
+  pejabat: [
+    {
+      id: 'pjb-kepala',
+      jabatan: 'Kepala UPTD Puskesmas',
+      nama: 'dr. Hendra Wijaya, M.Kes',
+      nip: '19780412 200604 1 012',
+      pangkatGolongan: 'Pembina / IV.a',
+      urutan: 1,
+    },
+    {
+      id: 'pjb-ktu',
+      jabatan: 'Kasubbag Tata Usaha / Arsiparis',
+      nama: 'Siti Aminah, S.KM',
+      nip: '19840915 201001 2 018',
+      pangkatGolongan: 'Penata Tk. I / III.d',
+      urutan: 2,
+    },
+    {
+      id: 'pjb-mutu',
+      jabatan: 'Ketua Tim Mutu & Akreditasi',
+      nama: 'drg. Ratna Kumala',
+      nip: '19870220 201402 2 004',
+      pangkatGolongan: 'Penata / III.c',
+      urutan: 3,
+    },
+    {
+      id: 'pjb-ukm',
+      jabatan: 'Koordinator UKM Esensial',
+      nama: 'Ns. Budi Santoso, S.Kep',
+      nip: '19860711 201101 1 009',
+      pangkatGolongan: 'Penata / III.c',
+      urutan: 4,
+    },
+  ],
+  updatedAt: '2026-12-14T00:00:00.000Z',
+};
+
+export const INITIAL_SURAT_TUGAS: SuratTugasRecord[] = [
+  {
+    id: 'st-001',
+    nomorSuratTugas: '094/438/PKM-KBA/XII/2026',
+    tanggalSurat: '2026-12-11',
+    dasarPenugasan:
+      'Surat Edaran Dinas Kesehatan Kabupaten Nomor 440/1824/DINKES/XII/2026 tentang Percepatan Pelaporan Imunisasi Rutin & Pengawasan Gizi Balita Triwulan IV.',
+    maksudTugas:
+      'Melaksanakan sweeping imunisasi dasar lengkap (IDL) dan validasi penimbangan balita e-PPGBM di Posyandu Desa Kebonagung Timur dan Desa Karangrejo.',
+    tujuanLokasi: 'Posyandu Melati I Desa Kebonagung Timur & Posyandu Mawar Desa Karangrejo',
+    tanggalMulai: '2026-12-15',
+    tanggalSelesai: '2026-12-16',
+    unitTerkait: 'UKM Esensial',
+    kendaraanAtauBiaya: 'Kendaraan Dinas Roda 2 · Dibebankan pada DPA BOK Tahun 2026',
+    petugas: [
+      {
+        id: 'ptg-001',
+        nama: 'Ns. Budi Santoso, S.Kep',
+        nip: '19860711 201101 1 009',
+        pangkatGolongan: 'Penata / III.c',
+        jabatan: 'Koordinator UKM Esensial',
+      },
+      {
+        id: 'ptg-002',
+        nama: 'Ahmad Fauzi, S.Gz',
+        nip: '19910514 201903 1 006',
+        pangkatGolongan: 'Penata Muda Tk. I / III.b',
+        jabatan: 'Petugas Gizi Puskesmas',
+      },
+    ],
+    pejabatPenandatanganNama: 'dr. Hendra Wijaya, M.Kes',
+    pejabatPenandatanganJabatan: 'Kepala UPTD Puskesmas',
+    pejabatPenandatanganNip: '19780412 200604 1 012',
+    status: 'Diterbitkan',
+    linkedSuratId: 'srt-002',
+    updatedAt: '2026-12-11T10:30:00.000Z',
+  },
+  {
+    id: 'st-002',
+    nomorSuratTugas: '094/442/PKM-KBA/XII/2026',
+    tanggalSurat: '2026-12-12',
+    dasarPenugasan:
+      'Program Kerja Tim Mutu & Keselamatan Pasien Semester II Tahun 2026 UPTD Puskesmas Kebonagung.',
+    maksudTugas:
+      'Melakukan pendampingan kesiapan akreditasi serta pembinaan pencatatan rekam medis elektronik di Puskesmas Pembantu (Pustu) Wilayah Selatan.',
+    tujuanLokasi: 'Pustu Wonogondo dan Polindes Sumberrejo',
+    tanggalMulai: '2026-12-14',
+    tanggalSelesai: '2026-12-14',
+    unitTerkait: 'Mutu & Akreditasi',
+    kendaraanAtauBiaya: 'Kendaraan Dinas Operasional Puskesmas',
+    petugas: [
+      {
+        id: 'ptg-003',
+        nama: 'drg. Ratna Kumala',
+        nip: '19870220 201402 2 004',
+        pangkatGolongan: 'Penata / III.c',
+        jabatan: 'Ketua Tim Mutu & Akreditasi',
+      },
+    ],
+    pejabatPenandatanganNama: 'dr. Hendra Wijaya, M.Kes',
+    pejabatPenandatanganJabatan: 'Kepala UPTD Puskesmas',
+    pejabatPenandatanganNip: '19780412 200604 1 012',
+    status: 'Selesai',
+    linkedSuratId: 'srt-005',
+    updatedAt: '2026-12-14T15:00:00.000Z',
+  },
+];
+
+export const INITIAL_LAPORAN_KEGIATAN: LaporanKegiatanRecord[] = [
+  {
+    id: 'lk-001',
+    nomorLaporan: 'LK/031/PKM-KBA/XII/2026',
+    judulKegiatan:
+      'Laporan Pendampingan Mutu & Rekam Medis Elektronik Pustu Wilayah Selatan',
+    tanggalLaporan: '2026-12-14',
+    tanggalPelaksanaan: '2026-12-14',
+    lokasiKegiatan: 'Pustu Wonogondo dan Polindes Sumberrejo',
+    suratTugasId: 'st-002',
+    pelaksana: 'drg. Ratna Kumala',
+    unitTerkait: 'Mutu & Akreditasi',
+    sasaranPeserta: '6 tenaga kesehatan Pustu & Bidan Desa (perawat, bidan, dan admin jaringan)',
+    latarBelakang:
+      'Sebagai tindak lanjut persiapan evaluasi mutu semester II, perlu dilakukan verifikasi kepatuhan SOP triase, sterilisasi alat, dan integrasi pengisian rekam medis elektronik.',
+    tujuanKegiatan:
+      'Memastikan standar keselamatan pasien, kelengkapan instrumen PPI, dan kelancaran sinkronisasi P-Care serta rekam medis elektronik berjalan 100%.',
+    hasilKegiatan:
+      '• Audit kepatuhan SOP sterilisasi di Pustu Wonogondo mencapai 96%.\n• Pengisian rekam medis elektronik dan pelaporan kunjungan harian telah tersinkronisasi.\n• Telah disusun daftar kebutuhan perbaikan kecil sarana cuci tangan di Polindes Sumberrejo.',
+    kendalaDanSaran:
+      'Jaringan internet di Polindes Sumberrejo sempat mengalami perlambatan pada jam sibuk pagi hari; disarankan penggunaan modem cadangan seluler untuk penginputan real-time.',
+    status: 'Diterima',
+    pejabatMengetahuiNama: 'dr. Hendra Wijaya, M.Kes',
+    pejabatMengetahuiJabatan: 'Kepala UPTD Puskesmas',
+    pejabatMengetahuiNip: '19780412 200604 1 012',
+    updatedAt: '2026-12-14T16:10:00.000Z',
+  },
+];
+

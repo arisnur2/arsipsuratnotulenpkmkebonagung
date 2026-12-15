@@ -8,20 +8,25 @@ import {
   Plus,
 } from 'lucide-react';
 import {
+  LaporanKegiatanRecord,
   LaporanRapatRecord,
   ModuleTab,
   NotulenRecord,
   StatusRTL,
   SuratRecord,
+  SuratTugasRecord,
 } from '../types/archive';
 import { formatTanggalIndonesia } from '../utils/storage';
 
 interface DashboardViewProps {
+  namaPuskesmas: string;
   notulen: NotulenRecord[];
   laporan: LaporanRapatRecord[];
   surat: SuratRecord[];
+  suratTugas: SuratTugasRecord[];
+  laporanKegiatan: LaporanKegiatanRecord[];
   onNavigate: (tab: ModuleTab) => void;
-  onCreateNew: (tab: Exclude<ModuleTab, 'dashboard'>) => void;
+  onCreateNew: (tab: Exclude<ModuleTab, 'dashboard' | 'profil'>) => void;
   onOpenNotulenDetail: (id: string) => void;
   onOpenLaporanDetail: (id: string) => void;
   onOpenSuratDetail: (id: string) => void;
@@ -29,9 +34,12 @@ interface DashboardViewProps {
 }
 
 export function DashboardView({
+  namaPuskesmas,
   notulen,
   laporan,
   surat,
+  suratTugas,
+  laporanKegiatan,
   onNavigate,
   onCreateNew,
   onOpenNotulenDetail,
@@ -73,7 +81,7 @@ export function DashboardView({
             Sistem Terpadu Arsip Surat dan Notulen
           </h1>
           <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-slate-600">
-            Pusat administrasi UPTD Puskesmas Kebonagung yang menyatukan pengelolaan surat undangan,
+            Pusat administrasi {namaPuskesmas} yang menyatukan pengelolaan surat undangan,
             notulen rapat, hingga laporan evaluasi dan pelacakan rencana tindak lanjut.
           </p>
         </div>
@@ -178,7 +186,7 @@ export function DashboardView({
       <section className="rounded-xl border border-slate-200 bg-white p-5">
         <div className="flex flex-col justify-between gap-2 border-b border-slate-100 pb-3 sm:flex-row sm:items-center">
           <h2 className="text-sm font-semibold text-slate-900">
-            Alur Kerja Terintegrasi 3 Modul
+            Alur Kerja Terintegrasi 5 Modul
           </h2>
           <span className="text-xs text-slate-500">
             Setiap dokumen dapat ditautkan langsung antar bagian
@@ -233,6 +241,54 @@ export function DashboardView({
                 Buka Laporan Rapat
                 <ArrowRight className="h-3.5 w-3.5" />
               </button>
+            </div>
+          </div>
+
+          <div className="flex items-start justify-between gap-3 rounded-lg bg-slate-50 p-4">
+            <div>
+              <div className="text-xs font-semibold text-teal-700">
+                04. Surat Tugas · <span className="font-mono tabular-nums">{suratTugas.length}</span>
+              </div>
+              <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                Terbitkan surat perintah tugas dinas luar beserta daftar pegawai dan cetak format resmi SPT.
+              </p>
+              <button
+                type="button"
+                onClick={() => onNavigate('surat_tugas')}
+                className="mt-2.5 inline-flex items-center gap-1 text-xs font-semibold text-slate-900 hover:text-teal-700"
+              >
+                Buka Surat Tugas
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+
+          <div className="flex items-start justify-between gap-3 rounded-lg bg-slate-50 p-4 md:col-span-2">
+            <div>
+              <div className="text-xs font-semibold text-teal-700">
+                05. Laporan Kegiatan · <span className="font-mono tabular-nums">{laporanKegiatan.length}</span>
+              </div>
+              <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                Susun laporan hasil kegiatan lapangan langsung dari Surat Tugas beserta sasaran peserta, capaian, dan kendala tindak lanjut.
+              </p>
+              <div className="mt-2.5 flex flex-wrap items-center gap-4">
+                <button
+                  type="button"
+                  onClick={() => onNavigate('kegiatan')}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-slate-900 hover:text-teal-700"
+                >
+                  Buka Laporan Kegiatan
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onCreateNew('surat_tugas')}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 hover:text-teal-800"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Buat Surat Tugas Baru
+                </button>
+              </div>
             </div>
           </div>
         </div>

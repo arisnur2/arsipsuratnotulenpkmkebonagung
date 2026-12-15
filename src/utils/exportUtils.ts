@@ -1,4 +1,11 @@
-import { LaporanRapatRecord, NotulenRecord, PuskesmasArchiveStore, SuratRecord } from '../types/archive';
+import {
+  LaporanKegiatanRecord,
+  LaporanRapatRecord,
+  NotulenRecord,
+  PuskesmasArchiveStore,
+  SuratRecord,
+  SuratTugasRecord,
+} from '../types/archive';
 
 function escapeCsvCell(value: string | number | undefined): string {
   const str = value === undefined ? '' : String(value);
@@ -105,6 +112,68 @@ export function exportSuratCsv(records: SuratRecord[]): void {
   ]);
   const csv = [headers, ...rows].map((row) => row.map(escapeCsvCell).join(',')).join('\n');
   downloadBlob('\uFEFF' + csv, `arsip-surat-puskesmas-kebonagung-${new Date().toISOString().slice(0, 10)}.csv`, 'text/csv;charset=utf-8;');
+}
+
+export function exportSuratTugasCsv(records: SuratTugasRecord[]): void {
+  const headers = [
+    'Nomor Surat Tugas',
+    'Tanggal Surat',
+    'Maksud Tugas',
+    'Tujuan / Lokasi',
+    'Tanggal Mulai',
+    'Tanggal Selesai',
+    'Unit Terkait',
+    'Daftar Petugas',
+    'Kendaraan / Biaya',
+    'Penandatangan',
+    'Status',
+  ];
+  const rows = records.map((r) => [
+    r.nomorSuratTugas,
+    r.tanggalSurat,
+    r.maksudTugas,
+    r.tujuanLokasi,
+    r.tanggalMulai,
+    r.tanggalSelesai,
+    r.unitTerkait,
+    r.petugas.map((p) => `${p.nama} (${p.jabatan})`).join('; '),
+    r.kendaraanAtauBiaya,
+    `${r.pejabatPenandatanganNama} (${r.pejabatPenandatanganJabatan})`,
+    r.status,
+  ]);
+  const csv = [headers, ...rows].map((row) => row.map(escapeCsvCell).join(',')).join('\n');
+  downloadBlob('\uFEFF' + csv, `surat-tugas-puskesmas-kebonagung-${new Date().toISOString().slice(0, 10)}.csv`, 'text/csv;charset=utf-8;');
+}
+
+export function exportLaporanKegiatanCsv(records: LaporanKegiatanRecord[]): void {
+  const headers = [
+    'Nomor Laporan',
+    'Judul Kegiatan',
+    'Tanggal Pelaksanaan',
+    'Tanggal Laporan',
+    'Lokasi Kegiatan',
+    'Pelaksana',
+    'Unit Terkait',
+    'Sasaran / Peserta',
+    'Hasil Kegiatan',
+    'Kendala & Saran',
+    'Status',
+  ];
+  const rows = records.map((r) => [
+    r.nomorLaporan,
+    r.judulKegiatan,
+    r.tanggalPelaksanaan,
+    r.tanggalLaporan,
+    r.lokasiKegiatan,
+    r.pelaksana,
+    r.unitTerkait,
+    r.sasaranPeserta,
+    r.hasilKegiatan,
+    r.kendalaDanSaran,
+    r.status,
+  ]);
+  const csv = [headers, ...rows].map((row) => row.map(escapeCsvCell).join(',')).join('\n');
+  downloadBlob('\uFEFF' + csv, `laporan-kegiatan-puskesmas-kebonagung-${new Date().toISOString().slice(0, 10)}.csv`, 'text/csv;charset=utf-8;');
 }
 
 export function exportFullJsonBackup(store: PuskesmasArchiveStore): void {

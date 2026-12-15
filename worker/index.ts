@@ -1,18 +1,30 @@
-import { INITIAL_ARCHIVE_DATA } from '../src/data/initialData';
+import {
+  INITIAL_ARCHIVE_DATA,
+  INITIAL_LAPORAN_KEGIATAN,
+  INITIAL_PUSKESMAS_PROFILE,
+  INITIAL_SURAT_TUGAS,
+} from '../src/data/initialData';
 import type {
   EmployeeUser,
   JenisRapat,
   JenisSurat,
   KategoriSurat,
+  LaporanKegiatanRecord,
   LaporanRapatRecord,
   NotulenRecord,
+  PejabatPuskesmas,
   PuskesmasArchiveStore,
+  PuskesmasProfile,
   SifatSurat,
+  StatusLaporanKegiatan,
   StatusNotulen,
   StatusRTL,
   StatusSurat,
+  StatusSuratTugas,
   StatusVerifikasiLaporan,
   SuratRecord,
+  SuratTugasPetugas,
+  SuratTugasRecord,
   TindakLanjutItem,
   UnitPuskesmas,
 } from '../src/types/archive';
@@ -24,20 +36,34 @@ import {
   verifyPassword,
 } from './auth';
 import { ensureD1Ready } from './bootstrap';
+import {
+  constantTimeStringEqual,
+  generateSixDigitOtp,
+  hashEmailOtp,
+  sendAdminOtpEmail,
+} from './emailOtp';
 import type { D1Database, D1PreparedStatement, WorkerEnv } from './types';
 import {
   isValidId,
+  validateAdminClaimPayload,
   validateArchiveImportPayload,
   validateChangePasswordPayload,
   validateCreateEmployeePayload,
+  validateEmailOtpRequestPayload,
+  validateEmailOtpVerifyPayload,
+  validateLaporanKegiatanPayload,
   validateLaporanPayload,
   validateLoginPayload,
   validateNotulenPayload,
+  validatePuskesmasProfilePayload,
   validateRtlStatus,
   validateSuratPayload,
+  validateSuratTugasPayload,
 } from './validation';
 
 const SESSION_DURATION_MS = 7 * 24 * 60 * 60 * 1000;
+const OTP_DURATION_MS = 10 * 60 * 1000;
+const PRIMARY_ADMIN_EMAIL = 'arisnurhidayanto@gmail.com';
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -64,6 +90,26 @@ function safeParseStringArray(raw: unknown): string[] {
     return Array.isArray(parsed)
       ? parsed.filter((item): item is string => typeof item === 'string')
       : [];
+  } catch {
+    return [];
+  }
+}
+
+function safeParsePetugasArray(raw: unknown): SuratTugasPetugas[] {
+  if (typeof raw !== 'string') return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+      .map((item, idx) => ({
+        id: String(item.id ?? `ptg-${idx + 1}`),
+        nama: String(item.nama ?? ''),
+        nip: String(item.nip ?? ''),
+        pangkatGolongan: String(item.pangkatGolongan ?? ''),
+        jabatan: String(item.jabatan ?? ''),
+      }))
+      .filter((item) => item.nama.length > 0);
   } catch {
     return [];
   }
@@ -114,11 +160,13 @@ async function authenticateRequest(
 }
 
 async function fetchFullArchive(db: D1Database): Promise<PuskesmasArchiveStore> {
-  const [suratRes, notulenRes, rtlRes, laporanRes] = await Promise.all([
+  const [suratRes, notulenRes, rtlRes, laporanRes, suratTugasRes, kegiatanRes] = await Promise.all([
     db.prepare('SELECT * FROM surat ORDER BY tanggal_surat DESC, updated_at DESC').all<Record<string, unknown>>(),
     db.prepare('SELECT * FROM notulen ORDER BY tanggal DESC, updated_at DESC').all<Record<string, unknown>>(),
     db.prepare('SELECT * FROM tindak_lanjut ORDER BY target_tanggal ASC').all<Record<string, unknown>>(),
     db.prepare('SELECT * FROM laporan ORDER BY tanggal_laporan DESC, updated_at DESC').all<Record<string, unknown>>(),
+    db.prepare('SELECT * FROM surat_tugas ORDER BY tanggal_surat DESC, updated_at DESC').all<Record<string, unknown>>(),
+    db.prepare('SELECT * FROM laporan_kegiatan ORDER BY tanggal_laporan DESC, updated_at DESC').all<Record<string, unknown>>(),
   ]);
 
   const rtlByNotulen = new Map<string, TindakLanjutItem[]>();
@@ -198,7 +246,133 @@ async function fetchFullArchive(db: D1Database): Promise<PuskesmasArchiveStore> 
     updatedAt: String(row.updated_at),
   }));
 
-  return { surat, notulen, laporan };
+  const suratTugas: SuratTugasRecord[] = suratTugasRes.results.map((row) => ({
+    id: String(row.id),
+    nomorSuratTugas: String(row.nomor_surat_tugas),
+    tanggalSurat: String(row.tanggal_surat),
+    dasarPenugasan: String(row.dasar_penugasan ?? ''),
+    maksudTugas: String(row.maksud_tugas),
+    tujuanLokasi: String(row.tujuan_lokasi),
+    tanggalMulai: String(row.tanggal_mulai),
+    tanggalSelesai: String(row.tanggal_selesai),
+    unitTerkait: String(row.unit_terkait) as UnitPuskesmas,
+    kendaraanAtauBiaya: String(row.kendaraan_atau_biaya ?? ''),
+    petugas: safeParsePetugasArray(row.petugas_json),
+    pejabatPenandatanganNama: String(row.pejabat_penandatangan_nama),
+    pejabatPenandatanganJabatan: String(row.pejabat_penandatangan_jabatan),
+    pejabatPenandatanganNip: String(row.pejabat_penandatangan_nip ?? ''),
+    status: String(row.status) as StatusSuratTugas,
+    linkedSuratId: row.linked_surat_id ? String(row.linked_surat_id) : undefined,
+    updatedAt: String(row.updated_at),
+  }));
+
+  const laporanKegiatan: LaporanKegiatanRecord[] = kegiatanRes.results.map((row) => ({
+    id: String(row.id),
+    nomorLaporan: String(row.nomor_laporan),
+    judulKegiatan: String(row.judul_kegiatan),
+    tanggalLaporan: String(row.tanggal_laporan),
+    tanggalPelaksanaan: String(row.tanggal_pelaksanaan),
+    lokasiKegiatan: String(row.lokasi_kegiatan),
+    suratTugasId: row.surat_tugas_id ? String(row.surat_tugas_id) : undefined,
+    pelaksana: String(row.pelaksana),
+    unitTerkait: String(row.unit_terkait) as UnitPuskesmas,
+    sasaranPeserta: String(row.sasaran_peserta ?? ''),
+    latarBelakang: String(row.latar_belakang ?? ''),
+    tujuanKegiatan: String(row.tujuan_kegiatan ?? ''),
+    hasilKegiatan: String(row.hasil_kegiatan ?? ''),
+    kendalaDanSaran: String(row.kendala_dan_saran ?? ''),
+    status: String(row.status) as StatusLaporanKegiatan,
+    pejabatMengetahuiNama: String(row.pejabat_mengetahui_nama),
+    pejabatMengetahuiJabatan: String(row.pejabat_mengetahui_jabatan),
+    pejabatMengetahuiNip: String(row.pejabat_mengetahui_nip ?? ''),
+    updatedAt: String(row.updated_at),
+  }));
+
+  return { surat, notulen, laporan, suratTugas, laporanKegiatan };
+}
+
+async function fetchPuskesmasProfile(db: D1Database): Promise<PuskesmasProfile> {
+  const [profileRow, pejabatRes] = await Promise.all([
+    db.prepare('SELECT * FROM puskesmas_profile WHERE id = ?').bind('default').first<Record<string, unknown>>(),
+    db.prepare('SELECT * FROM pejabat_puskesmas ORDER BY urutan ASC').all<Record<string, unknown>>(),
+  ]);
+
+  if (!profileRow) {
+    return INITIAL_PUSKESMAS_PROFILE;
+  }
+
+  const pejabat: PejabatPuskesmas[] = pejabatRes.results.map((row, idx) => ({
+    id: String(row.id),
+    jabatan: String(row.jabatan),
+    nama: String(row.nama),
+    nip: String(row.nip ?? ''),
+    pangkatGolongan: String(row.pangkat_golongan ?? ''),
+    urutan: Number(row.urutan ?? idx + 1),
+  }));
+
+  return {
+    namaInstansiInduk: String(profileRow.nama_instansi_induk),
+    namaPuskesmas: String(profileRow.nama_puskesmas),
+    kodePuskesmas: String(profileRow.kode_puskesmas ?? ''),
+    alamat: String(profileRow.alamat ?? ''),
+    kotaWilayah: String(profileRow.kota_wilayah ?? 'Kebonagung'),
+    telepon: String(profileRow.telepon ?? ''),
+    email: String(profileRow.email ?? ''),
+    website: String(profileRow.website ?? ''),
+    kopSubjudul: String(profileRow.kop_subjudul ?? ''),
+    pejabat,
+    updatedAt: String(profileRow.updated_at),
+  };
+}
+
+async function savePuskesmasProfile(db: D1Database, profile: PuskesmasProfile): Promise<void> {
+  const stmts: D1PreparedStatement[] = [
+    db
+      .prepare(
+        `INSERT INTO puskesmas_profile (
+          id, nama_instansi_induk, nama_puskesmas, kode_puskesmas, alamat,
+          kota_wilayah, telepon, email, website, kop_subjudul, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          nama_instansi_induk = excluded.nama_instansi_induk,
+          nama_puskesmas = excluded.nama_puskesmas,
+          kode_puskesmas = excluded.kode_puskesmas,
+          alamat = excluded.alamat,
+          kota_wilayah = excluded.kota_wilayah,
+          telepon = excluded.telepon,
+          email = excluded.email,
+          website = excluded.website,
+          kop_subjudul = excluded.kop_subjudul,
+          updated_at = excluded.updated_at`
+      )
+      .bind(
+        'default',
+        profile.namaInstansiInduk,
+        profile.namaPuskesmas,
+        profile.kodePuskesmas,
+        profile.alamat,
+        profile.kotaWilayah,
+        profile.telepon,
+        profile.email,
+        profile.website,
+        profile.kopSubjudul,
+        profile.updatedAt
+      ),
+    db.prepare('DELETE FROM pejabat_puskesmas'),
+  ];
+
+  for (const p of profile.pejabat) {
+    stmts.push(
+      db
+        .prepare(
+          `INSERT INTO pejabat_puskesmas (id, jabatan, nama, nip, pangkat_golongan, urutan)
+           VALUES (?, ?, ?, ?, ?, ?)`
+        )
+        .bind(p.id, p.jabatan, p.nama, p.nip, p.pangkatGolongan, p.urutan)
+    );
+  }
+
+  await db.batch(stmts);
 }
 
 function buildNotulenUpsertStatements(db: D1Database, rec: NotulenRecord): D1PreparedStatement[] {
@@ -374,12 +548,117 @@ function buildLaporanUpsertStatement(db: D1Database, rec: LaporanRapatRecord): D
     );
 }
 
+function buildSuratTugasUpsertStatement(db: D1Database, rec: SuratTugasRecord): D1PreparedStatement {
+  return db
+    .prepare(
+      `INSERT INTO surat_tugas (
+        id, nomor_surat_tugas, tanggal_surat, dasar_penugasan, maksud_tugas, tujuan_lokasi,
+        tanggal_mulai, tanggal_selesai, unit_terkait, kendaraan_atau_biaya, petugas_json,
+        pejabat_penandatangan_nama, pejabat_penandatangan_jabatan, pejabat_penandatangan_nip,
+        status, linked_surat_id, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        nomor_surat_tugas = excluded.nomor_surat_tugas,
+        tanggal_surat = excluded.tanggal_surat,
+        dasar_penugasan = excluded.dasar_penugasan,
+        maksud_tugas = excluded.maksud_tugas,
+        tujuan_lokasi = excluded.tujuan_lokasi,
+        tanggal_mulai = excluded.tanggal_mulai,
+        tanggal_selesai = excluded.tanggal_selesai,
+        unit_terkait = excluded.unit_terkait,
+        kendaraan_atau_biaya = excluded.kendaraan_atau_biaya,
+        petugas_json = excluded.petugas_json,
+        pejabat_penandatangan_nama = excluded.pejabat_penandatangan_nama,
+        pejabat_penandatangan_jabatan = excluded.pejabat_penandatangan_jabatan,
+        pejabat_penandatangan_nip = excluded.pejabat_penandatangan_nip,
+        status = excluded.status,
+        linked_surat_id = excluded.linked_surat_id,
+        updated_at = excluded.updated_at`
+    )
+    .bind(
+      rec.id,
+      rec.nomorSuratTugas,
+      rec.tanggalSurat,
+      rec.dasarPenugasan,
+      rec.maksudTugas,
+      rec.tujuanLokasi,
+      rec.tanggalMulai,
+      rec.tanggalSelesai,
+      rec.unitTerkait,
+      rec.kendaraanAtauBiaya,
+      JSON.stringify(rec.petugas),
+      rec.pejabatPenandatanganNama,
+      rec.pejabatPenandatanganJabatan,
+      rec.pejabatPenandatanganNip,
+      rec.status,
+      rec.linkedSuratId ?? null,
+      rec.updatedAt
+    );
+}
+
+function buildLaporanKegiatanUpsertStatement(
+  db: D1Database,
+  rec: LaporanKegiatanRecord
+): D1PreparedStatement {
+  return db
+    .prepare(
+      `INSERT INTO laporan_kegiatan (
+        id, nomor_laporan, judul_kegiatan, tanggal_laporan, tanggal_pelaksanaan, lokasi_kegiatan,
+        surat_tugas_id, pelaksana, unit_terkait, sasaran_peserta, latar_belakang, tujuan_kegiatan,
+        hasil_kegiatan, kendala_dan_saran, status,
+        pejabat_mengetahui_nama, pejabat_mengetahui_jabatan, pejabat_mengetahui_nip, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        nomor_laporan = excluded.nomor_laporan,
+        judul_kegiatan = excluded.judul_kegiatan,
+        tanggal_laporan = excluded.tanggal_laporan,
+        tanggal_pelaksanaan = excluded.tanggal_pelaksanaan,
+        lokasi_kegiatan = excluded.lokasi_kegiatan,
+        surat_tugas_id = excluded.surat_tugas_id,
+        pelaksana = excluded.pelaksana,
+        unit_terkait = excluded.unit_terkait,
+        sasaran_peserta = excluded.sasaran_peserta,
+        latar_belakang = excluded.latar_belakang,
+        tujuan_kegiatan = excluded.tujuan_kegiatan,
+        hasil_kegiatan = excluded.hasil_kegiatan,
+        kendala_dan_saran = excluded.kendala_dan_saran,
+        status = excluded.status,
+        pejabat_mengetahui_nama = excluded.pejabat_mengetahui_nama,
+        pejabat_mengetahui_jabatan = excluded.pejabat_mengetahui_jabatan,
+        pejabat_mengetahui_nip = excluded.pejabat_mengetahui_nip,
+        updated_at = excluded.updated_at`
+    )
+    .bind(
+      rec.id,
+      rec.nomorLaporan,
+      rec.judulKegiatan,
+      rec.tanggalLaporan,
+      rec.tanggalPelaksanaan,
+      rec.lokasiKegiatan,
+      rec.suratTugasId ?? null,
+      rec.pelaksana,
+      rec.unitTerkait,
+      rec.sasaranPeserta,
+      rec.latarBelakang,
+      rec.tujuanKegiatan,
+      rec.hasilKegiatan,
+      rec.kendalaDanSaran,
+      rec.status,
+      rec.pejabatMengetahuiNama,
+      rec.pejabatMengetahuiJabatan,
+      rec.pejabatMengetahuiNip,
+      rec.updatedAt
+    );
+}
+
 async function replaceWholeStore(db: D1Database, store: PuskesmasArchiveStore): Promise<void> {
   const stmts: D1PreparedStatement[] = [
     db.prepare('DELETE FROM tindak_lanjut'),
     db.prepare('DELETE FROM laporan'),
     db.prepare('DELETE FROM notulen'),
     db.prepare('DELETE FROM surat'),
+    db.prepare('DELETE FROM laporan_kegiatan'),
+    db.prepare('DELETE FROM surat_tugas'),
   ];
 
   for (const s of store.surat) {
@@ -390,6 +669,12 @@ async function replaceWholeStore(db: D1Database, store: PuskesmasArchiveStore): 
   }
   for (const l of store.laporan) {
     stmts.push(buildLaporanUpsertStatement(db, l));
+  }
+  for (const st of store.suratTugas ?? []) {
+    stmts.push(buildSuratTugasUpsertStatement(db, st));
+  }
+  for (const lk of store.laporanKegiatan ?? []) {
+    stmts.push(buildLaporanKegiatanUpsertStatement(db, lk));
   }
 
   await db.batch(stmts);
@@ -443,6 +728,259 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
     return jsonResponse({
       token,
       user: mapUserRow(userRow),
+    });
+  }
+
+  if (pathname === '/api/auth/admin/status' && method === 'GET') {
+    const emailOtpEnabled = Boolean(env.RESEND_API_KEY && env.RESEND_API_KEY.trim().length > 0);
+    const hasEnvPasscode = Boolean(env.ADMIN_PASSCODE && env.ADMIN_PASSCODE.trim().length > 0);
+    const primaryAdminRow = await env.DB
+      .prepare('SELECT password_hash FROM users WHERE LOWER(username) = ?')
+      .bind(PRIMARY_ADMIN_EMAIL)
+      .first<{ password_hash: string }>();
+
+    const primaryAdminClaimed = Boolean(
+      hasEnvPasscode || (primaryAdminRow && primaryAdminRow.password_hash.length > 0)
+    );
+
+    return jsonResponse({
+      emailOtpEnabled,
+      primaryAdminClaimed,
+      primaryAdminEmail: PRIMARY_ADMIN_EMAIL,
+    });
+  }
+
+  if (pathname === '/api/auth/admin/claim' && method === 'POST') {
+    if (env.ADMIN_PASSCODE && env.ADMIN_PASSCODE.trim().length > 0) {
+      return jsonResponse(
+        { error: 'Aktivasi sandi dinonaktifkan karena kode sandi admin server telah diatur.' },
+        403
+      );
+    }
+
+    const body = await readJsonBody(request);
+    const parsed = validateAdminClaimPayload(body);
+    if (!parsed.ok) return jsonResponse({ error: parsed.error }, 400);
+
+    if (parsed.email !== PRIMARY_ADMIN_EMAIL) {
+      return jsonResponse(
+        { error: 'Aktivasi pertama kali hanya berlaku untuk email admin utama.' },
+        403
+      );
+    }
+
+    const adminRow = await env.DB
+      .prepare('SELECT * FROM users WHERE LOWER(username) = ? AND role = ?')
+      .bind(PRIMARY_ADMIN_EMAIL, 'admin')
+      .first<Record<string, unknown>>();
+
+    if (!adminRow) {
+      return jsonResponse({ error: 'Akun admin tidak ditemukan.' }, 404);
+    }
+    if (String(adminRow.password_hash ?? '').length > 0) {
+      return jsonResponse(
+        { error: 'Akun admin sudah diaktivasi sebelumnya. Silakan masuk dengan kata sandi Anda.' },
+        403
+      );
+    }
+
+    const nextHash = await hashPassword(parsed.newPassword);
+    const updateRes = await env.DB
+      .prepare('UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?')
+      .bind(nextHash, String(adminRow.id), '')
+      .run();
+
+    const changes = Number((updateRes.meta as { changes?: number } | undefined)?.changes ?? 0);
+    if (changes === 0) {
+      return jsonResponse(
+        { error: 'Akun admin sudah diaktivasi. Silakan masuk dengan kata sandi Anda.' },
+        403
+      );
+    }
+
+    const token = generateSessionToken();
+    const tokenHash = await hashSessionToken(token);
+    const nowIso = new Date().toISOString();
+    const expiresAt = new Date(Date.now() + SESSION_DURATION_MS).toISOString();
+
+    await env.DB
+      .prepare('INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
+      .bind(tokenHash, String(adminRow.id), expiresAt, nowIso)
+      .run();
+
+    return jsonResponse({
+      token,
+      user: mapUserRow(adminRow),
+    });
+  }
+
+  if (pathname === '/api/auth/admin/login' && method === 'POST') {
+    const body = await readJsonBody(request);
+    const parsed = validateLoginPayload(body);
+    if (!parsed.ok) return jsonResponse({ error: parsed.error }, 400);
+
+    const userRow = await env.DB
+      .prepare('SELECT * FROM users WHERE LOWER(username) = ? AND role = ?')
+      .bind(parsed.username, 'admin')
+      .first<Record<string, unknown>>();
+
+    if (!userRow) {
+      return jsonResponse({ error: 'Email admin atau kata sandi salah.' }, 401);
+    }
+
+    const envPasscode = env.ADMIN_PASSCODE?.trim();
+    let authorized = false;
+
+    if (parsed.username === PRIMARY_ADMIN_EMAIL && envPasscode && envPasscode.length > 0) {
+      authorized = await constantTimeStringEqual(parsed.password, envPasscode);
+    } else if (String(userRow.password_hash ?? '').length > 0) {
+      authorized = await verifyPassword(parsed.password, String(userRow.password_hash));
+    } else {
+      return jsonResponse(
+        { error: 'Sandi admin belum diaktivasi. Gunakan form Aktivasi Sandi Admin terlebih dahulu.' },
+        401
+      );
+    }
+
+    if (!authorized) {
+      return jsonResponse({ error: 'Email admin atau kata sandi salah.' }, 401);
+    }
+
+    const token = generateSessionToken();
+    const tokenHash = await hashSessionToken(token);
+    const nowIso = new Date().toISOString();
+    const expiresAt = new Date(Date.now() + SESSION_DURATION_MS).toISOString();
+
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM sessions WHERE expires_at <= ?').bind(nowIso),
+      env.DB
+        .prepare('INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
+        .bind(tokenHash, String(userRow.id), expiresAt, nowIso),
+    ]);
+
+    return jsonResponse({
+      token,
+      user: mapUserRow(userRow),
+    });
+  }
+
+  if (pathname === '/api/auth/admin/request-otp' && method === 'POST') {
+    const apiKey = env.RESEND_API_KEY?.trim();
+    if (!apiKey) {
+      return jsonResponse(
+        {
+          error:
+            'Layanan kirim OTP email belum dikonfigurasi (RESEND_API_KEY belum diatur). Gunakan masuk Admin lewat Email & Sandi.',
+        },
+        503
+      );
+    }
+
+    const body = await readJsonBody(request);
+    const parsed = validateEmailOtpRequestPayload(body);
+    if (!parsed.ok) return jsonResponse({ error: parsed.error }, 400);
+
+    const adminRow = await env.DB
+      .prepare('SELECT id, username, nama_lengkap FROM users WHERE LOWER(username) = ? AND role = ?')
+      .bind(parsed.email, 'admin')
+      .first<{ id: string; username: string; nama_lengkap: string }>();
+
+    if (adminRow) {
+      const otpCode = generateSixDigitOtp();
+      const otpHash = await hashEmailOtp(parsed.email, otpCode);
+      const nowIso = new Date().toISOString();
+      const expiresAt = new Date(Date.now() + OTP_DURATION_MS).toISOString();
+      const otpId = `otp-${crypto.randomUUID().slice(0, 12)}`;
+
+      await env.DB.batch([
+        env.DB.prepare('DELETE FROM email_otps WHERE LOWER(email) = ? OR expires_at <= ?').bind(
+          parsed.email,
+          nowIso
+        ),
+        env.DB
+          .prepare(
+            'INSERT INTO email_otps (id, email, otp_hash, attempts, expires_at, created_at) VALUES (?, ?, ?, 0, ?, ?)'
+          )
+          .bind(otpId, parsed.email, otpHash, expiresAt, nowIso),
+      ]);
+
+      await sendAdminOtpEmail({
+        apiKey,
+        from: env.EMAIL_FROM?.trim() || 'Puskesmas Kebonagung <onboarding@resend.dev>',
+        toEmail: adminRow.username,
+        recipientName: adminRow.nama_lengkap,
+        otpCode,
+      });
+    }
+
+    return jsonResponse({
+      ok: true,
+      message: 'Jika email terdaftar sebagai admin, kode verifikasi 6 digit telah dikirim.',
+    });
+  }
+
+  if (pathname === '/api/auth/admin/verify-otp' && method === 'POST') {
+    const body = await readJsonBody(request);
+    const parsed = validateEmailOtpVerifyPayload(body);
+    if (!parsed.ok) return jsonResponse({ error: parsed.error }, 400);
+
+    const nowIso = new Date().toISOString();
+    const otpRow = await env.DB
+      .prepare('SELECT * FROM email_otps WHERE LOWER(email) = ? ORDER BY created_at DESC LIMIT 1')
+      .bind(parsed.email)
+      .first<Record<string, unknown>>();
+
+    if (!otpRow || String(otpRow.expires_at) <= nowIso) {
+      return jsonResponse(
+        { error: 'Kode verifikasi kedaluwarsa atau belum diminta. Silakan kirim ulang kode.' },
+        401
+      );
+    }
+
+    const attempts = Number(otpRow.attempts ?? 0);
+    if (attempts >= 5) {
+      await env.DB.prepare('DELETE FROM email_otps WHERE id = ?').bind(String(otpRow.id)).run();
+      return jsonResponse(
+        { error: 'Terlalu banyak percobaan gagal. Silakan minta kode verifikasi baru.' },
+        429
+      );
+    }
+
+    const candidateHash = await hashEmailOtp(parsed.email, parsed.code);
+    const isMatch = await constantTimeStringEqual(candidateHash, String(otpRow.otp_hash));
+
+    if (!isMatch) {
+      await env.DB
+        .prepare('UPDATE email_otps SET attempts = attempts + 1 WHERE id = ?')
+        .bind(String(otpRow.id))
+        .run();
+      return jsonResponse({ error: 'Kode verifikasi 6 digit tidak sesuai.' }, 401);
+    }
+
+    const adminRow = await env.DB
+      .prepare('SELECT * FROM users WHERE LOWER(username) = ? AND role = ?')
+      .bind(parsed.email, 'admin')
+      .first<Record<string, unknown>>();
+
+    if (!adminRow) {
+      return jsonResponse({ error: 'Akun admin tidak ditemukan.' }, 401);
+    }
+
+    const token = generateSessionToken();
+    const tokenHash = await hashSessionToken(token);
+    const expiresAt = new Date(Date.now() + SESSION_DURATION_MS).toISOString();
+
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM email_otps WHERE id = ?').bind(String(otpRow.id)),
+      env.DB.prepare('DELETE FROM sessions WHERE expires_at <= ?').bind(nowIso),
+      env.DB
+        .prepare('INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
+        .bind(tokenHash, String(adminRow.id), expiresAt, nowIso),
+    ]);
+
+    return jsonResponse({
+      token,
+      user: mapUserRow(adminRow),
     });
   }
 
@@ -653,11 +1191,70 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
     return jsonResponse({ ok: true, data: fresh });
   }
 
+  if (pathname === '/api/profile' && method === 'GET') {
+    const profile = await fetchPuskesmasProfile(env.DB);
+    return jsonResponse(profile);
+  }
+
+  if (pathname === '/api/profile' && (method === 'PUT' || method === 'POST')) {
+    if (session.user.role !== 'admin') {
+      return jsonResponse(
+        { error: 'Hanya admin Tata Usaha yang dapat mengubah data dasar puskesmas dan pejabat.' },
+        403
+      );
+    }
+    const body = await readJsonBody(request);
+    const parsed = validatePuskesmasProfilePayload(body);
+    if (!parsed.ok) return jsonResponse({ error: parsed.error }, 400);
+    await savePuskesmasProfile(env.DB, parsed.data);
+    const fresh = await fetchPuskesmasProfile(env.DB);
+    return jsonResponse({ ok: true, data: fresh });
+  }
+
+  if (pathname === '/api/surat-tugas' && (method === 'POST' || method === 'PUT')) {
+    const body = await readJsonBody(request);
+    const parsed = validateSuratTugasPayload(body);
+    if (!parsed.ok) return jsonResponse({ error: parsed.error }, 400);
+    await buildSuratTugasUpsertStatement(env.DB, parsed.data).run();
+    return jsonResponse({ ok: true, data: parsed.data });
+  }
+
+  const suratTugasMatch = pathname.match(/^\/api\/surat-tugas\/([a-zA-Z0-9_-]+)$/);
+  if (suratTugasMatch && method === 'DELETE') {
+    const id = suratTugasMatch[1];
+    if (!isValidId(id)) return jsonResponse({ error: 'ID tidak valid.' }, 400);
+    await env.DB.batch([
+      env.DB.prepare('UPDATE laporan_kegiatan SET surat_tugas_id = NULL WHERE surat_tugas_id = ?').bind(id),
+      env.DB.prepare('DELETE FROM surat_tugas WHERE id = ?').bind(id),
+    ]);
+    return jsonResponse({ ok: true });
+  }
+
+  if (pathname === '/api/laporan-kegiatan' && (method === 'POST' || method === 'PUT')) {
+    const body = await readJsonBody(request);
+    const parsed = validateLaporanKegiatanPayload(body);
+    if (!parsed.ok) return jsonResponse({ error: parsed.error }, 400);
+    await buildLaporanKegiatanUpsertStatement(env.DB, parsed.data).run();
+    return jsonResponse({ ok: true, data: parsed.data });
+  }
+
+  const laporanKegiatanMatch = pathname.match(/^\/api\/laporan-kegiatan\/([a-zA-Z0-9_-]+)$/);
+  if (laporanKegiatanMatch && method === 'DELETE') {
+    const id = laporanKegiatanMatch[1];
+    if (!isValidId(id)) return jsonResponse({ error: 'ID tidak valid.' }, 400);
+    await env.DB.prepare('DELETE FROM laporan_kegiatan WHERE id = ?').bind(id).run();
+    return jsonResponse({ ok: true });
+  }
+
   if (pathname === '/api/reset' && method === 'POST') {
     if (session.user.role !== 'admin') {
       return jsonResponse({ error: 'Hanya admin Tata Usaha yang dapat mengatur ulang data contoh.' }, 403);
     }
-    await replaceWholeStore(env.DB, INITIAL_ARCHIVE_DATA);
+    await replaceWholeStore(env.DB, {
+      ...INITIAL_ARCHIVE_DATA,
+      suratTugas: INITIAL_SURAT_TUGAS,
+      laporanKegiatan: INITIAL_LAPORAN_KEGIATAN,
+    });
     const fresh = await fetchFullArchive(env.DB);
     return jsonResponse({ ok: true, data: fresh });
   }
