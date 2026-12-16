@@ -12,7 +12,6 @@ import {
 } from 'lucide-react';
 import type { EmployeeUser, PejabatPuskesmas, PuskesmasProfile } from '../types/archive';
 import { generateId } from '../utils/storage';
-import { PuskesmasEmblem } from './PuskesmasEmblem';
 
 interface ProfilViewProps {
   profile: PuskesmasProfile;
@@ -344,12 +343,16 @@ export function ProfilView({ profile, currentUser, onSave }: ProfilViewProps) {
           <div>
             <h2 className="text-base font-bold text-slate-900">Pratinjau Kop Surat Resmi</h2>
             <p className="mt-1 text-xs text-slate-500">
-              Tampilan ini langsung diterapkan pada dokumen cetak Notulen, Laporan Rapat, dan Disposisi Surat.
+              Tampilan ini langsung diterapkan pada dokumen cetak Notulen, Laporan Rapat, Disposisi Surat, Surat Tugas, dan Laporan Kegiatan.
             </p>
 
             <div className="mt-5 border-y-2 border-slate-900 bg-slate-50/40 px-4 py-5">
               <div className="flex items-center gap-3.5">
-                <PuskesmasEmblem className="h-12 w-12 shrink-0" />
+                <img
+                  src="/assets/aistudio/Logo_Pacigtan_26f6ba19.jpg"
+                  alt="Logo Kabupaten Pacitan"
+                  className="h-14 w-14 shrink-0 object-contain mix-blend-multiply"
+                />
                 <div className="flex-1 text-center">
                   <div className="text-[11px] font-semibold tracking-wide text-slate-700">
                     {draft.namaInstansiInduk || 'PEMERINTAH KABUPATEN · DINAS KESEHATAN'}

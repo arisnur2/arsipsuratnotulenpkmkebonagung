@@ -9,7 +9,6 @@ import {
   SuratTugasRecord,
 } from '../types/archive';
 import { formatTanggalIndonesia } from '../utils/storage';
-import { PuskesmasEmblem } from './PuskesmasEmblem';
 
 interface PrintPreviewModalProps {
   payload: PrintDocumentPayload | null;
@@ -96,7 +95,11 @@ export function PrintPreviewModal({
 
       <div className="print-sheet mx-auto max-w-4xl rounded-xl border border-slate-200 bg-white p-10 text-slate-900 shadow-lg">
         <header className="flex items-center gap-4 border-b-2 border-slate-900 pb-4">
-          <PuskesmasEmblem className="h-14 w-14 shrink-0" />
+          <img
+            src="/assets/aistudio/Logo_Pacigtan_26f6ba19.jpg"
+            alt="Logo Kabupaten Pacitan"
+            className="h-16 w-16 shrink-0 object-contain mix-blend-multiply"
+          />
           <div className="flex-1 text-center">
             <div className="text-xs font-semibold tracking-wide text-slate-700">
               {profile.namaInstansiInduk}
