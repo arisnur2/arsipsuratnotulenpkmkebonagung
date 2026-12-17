@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -22,6 +22,8 @@ interface ProfilViewProps {
 export function ProfilView({ profile, currentUser, onSave }: ProfilViewProps) {
   const isAdmin = currentUser.role === 'admin';
   const [draft, setDraft] = useState<PuskesmasProfile>(profile);
+  const lastProfileSnapshotRef = useRef<string>(JSON.stringify(profile));
+  const justSavedRef = useRef<boolean>(false);
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
@@ -31,7 +33,15 @@ export function ProfilView({ profile, currentUser, onSave }: ProfilViewProps) {
   const [newPangkat, setNewPangkat] = useState('');
 
   useEffect(() => {
-    setDraft(profile);
+    const incomingSnapshot = JSON.stringify(profile);
+    if (incomingSnapshot === lastProfileSnapshotRef.current) return;
+    setDraft((currentDraft) => {
+      const shouldSync =
+        justSavedRef.current || JSON.stringify(currentDraft) === lastProfileSnapshotRef.current;
+      justSavedRef.current = false;
+      lastProfileSnapshotRef.current = incomingSnapshot;
+      return shouldSync ? profile : currentDraft;
+    });
   }, [profile]);
 
   const hasChanges = JSON.stringify(draft) !== JSON.stringify(profile);
@@ -116,6 +126,7 @@ export function ProfilView({ profile, currentUser, onSave }: ProfilViewProps) {
     setFeedback(null);
     setSaving(true);
     try {
+      justSavedRef.current = true;
       await onSave({
         ...draft,
         pejabat: draft.pejabat.map((p, idx) => ({ ...p, urutan: idx + 1 })),
@@ -126,6 +137,7 @@ export function ProfilView({ profile, currentUser, onSave }: ProfilViewProps) {
         text: 'Data dasar puskesmas dan daftar pejabat berhasil disimpan ke basis data.',
       });
     } catch (err) {
+      justSavedRef.current = false;
       setFeedback({
         type: 'err',
         text: err instanceof Error ? err.message : 'Gagal menyimpan data profil puskesmas.',

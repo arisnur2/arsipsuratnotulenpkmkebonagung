@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Menu, Plus, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Menu, Plus, RefreshCw, X } from 'lucide-react';
 import { AccountModal } from './components/AccountModal';
 import { BackupModal } from './components/BackupModal';
 import { DashboardView } from './components/DashboardView';
@@ -66,14 +66,23 @@ const TAB_LABELS: Record<ModuleTab, string> = {
   profil: 'Profil & Pejabat',
 };
 
+const SYNC_INTERVAL_MS = 15_000;
+const FOCUS_SYNC_THROTTLE_MS = 3_000;
+
 export default function App() {
   const [currentUser, setCurrentUser] = useState<EmployeeUser | null>(null);
   const [store, setStore] = useState<PuskesmasArchiveStore>(EMPTY_STORE);
   const [profile, setProfile] = useState<PuskesmasProfile>(INITIAL_PUSKESMAS_PROFILE);
   const [isLoading, setIsLoading] = useState(false);
+  const [isSyncing, setIsSyncing] = useState(false);
   const [apiError, setApiError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<ModuleTab>('dashboard');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const lastSyncedAtRef = useRef<number>(0);
+  const syncInFlightRef = useRef<boolean>(false);
+  const pendingMutationsRef = useRef<number>(0);
+  const mutationEpochRef = useRef<number>(0);
 
   const [selectedNotulenId, setSelectedNotulenId] = useState<string | null>(null);
   const [selectedLaporanId, setSelectedLaporanId] = useState<string | null>(null);
@@ -111,26 +120,91 @@ export default function App() {
     return () => setUnauthorizedHandler(null);
   }, [clearSessionState]);
 
-  const loadArchiveData = useCallback(async () => {
-    setIsLoading(true);
+  const loadArchiveData = useCallback(async (options?: { silent?: boolean }) => {
+    const silent = Boolean(options?.silent);
+    if (silent && (syncInFlightRef.current || pendingMutationsRef.current > 0)) {
+      return;
+    }
+
+    const startEpoch = mutationEpochRef.current;
+    syncInFlightRef.current = true;
+    setIsSyncing(true);
+    if (!silent) {
+      setIsLoading(true);
+    }
+
     try {
       const [remoteArchive, remoteProfile] = await Promise.all([
         apiFetchArchive(),
-        apiFetchProfile().catch(() => INITIAL_PUSKESMAS_PROFILE),
+        apiFetchProfile().catch(() => null),
       ]);
-      setStore(remoteArchive);
-      setProfile(remoteProfile);
+
+      if (silent && (mutationEpochRef.current !== startEpoch || pendingMutationsRef.current > 0)) {
+        return;
+      }
+
+      setStore((prev) =>
+        JSON.stringify(prev) === JSON.stringify(remoteArchive) ? prev : remoteArchive
+      );
+      if (remoteProfile) {
+        setProfile((prev) =>
+          JSON.stringify(prev) === JSON.stringify(remoteProfile) ? prev : remoteProfile
+        );
+      }
+      lastSyncedAtRef.current = Date.now();
       setApiError(null);
     } catch (err) {
-      setApiError(
-        err instanceof Error
-          ? err.message
-          : 'Gagal memuat data arsip dari basis data D1.'
-      );
+      if (!silent) {
+        setApiError(
+          err instanceof Error
+            ? err.message
+            : 'Gagal memuat data arsip dari basis data D1.'
+        );
+      }
     } finally {
-      setIsLoading(false);
+      syncInFlightRef.current = false;
+      setIsSyncing(false);
+      if (!silent) {
+        setIsLoading(false);
+      }
     }
   }, []);
+
+  useEffect(() => {
+    if (!currentUser) return;
+
+    const triggerSilentSyncIfDue = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (Date.now() - lastSyncedAtRef.current < FOCUS_SYNC_THROTTLE_MS) return;
+      void loadArchiveData({ silent: true });
+    };
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void loadArchiveData({ silent: true });
+      }
+    }, SYNC_INTERVAL_MS);
+
+    document.addEventListener('visibilitychange', triggerSilentSyncIfDue);
+    window.addEventListener('focus', triggerSilentSyncIfDue);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', triggerSilentSyncIfDue);
+      window.removeEventListener('focus', triggerSilentSyncIfDue);
+    };
+  }, [currentUser, loadArchiveData]);
+
+  const runTrackedMutation = async (fn: () => Promise<void>) => {
+    mutationEpochRef.current += 1;
+    pendingMutationsRef.current += 1;
+    try {
+      await fn();
+      lastSyncedAtRef.current = Date.now();
+    } finally {
+      pendingMutationsRef.current = Math.max(0, pendingMutationsRef.current - 1);
+    }
+  };
 
   const handleLoginSuccess = (token: string, user: EmployeeUser) => {
     setInMemoryAuthToken(token);
@@ -173,7 +247,7 @@ export default function App() {
     });
 
     try {
-      await apiSaveNotulen(record);
+      await runTrackedMutation(() => apiSaveNotulen(record));
       setApiError(null);
     } catch (err) {
       setApiError(err instanceof Error ? err.message : 'Gagal menyimpan notulen ke server D1.');
@@ -194,7 +268,7 @@ export default function App() {
     if (selectedNotulenId === id) setSelectedNotulenId(null);
 
     try {
-      await apiDeleteNotulen(id);
+      await runTrackedMutation(() => apiDeleteNotulen(id));
       setApiError(null);
     } catch (err) {
       setApiError(err instanceof Error ? err.message : 'Gagal menghapus notulen di server D1.');
@@ -211,7 +285,7 @@ export default function App() {
     });
 
     try {
-      await apiSaveLaporan(record);
+      await runTrackedMutation(() => apiSaveLaporan(record));
       setApiError(null);
     } catch (err) {
       setApiError(err instanceof Error ? err.message : 'Gagal menyimpan laporan ke server D1.');
@@ -226,7 +300,7 @@ export default function App() {
     if (selectedLaporanId === id) setSelectedLaporanId(null);
 
     try {
-      await apiDeleteLaporan(id);
+      await runTrackedMutation(() => apiDeleteLaporan(id));
       setApiError(null);
     } catch (err) {
       setApiError(err instanceof Error ? err.message : 'Gagal menghapus laporan di server D1.');
@@ -250,7 +324,7 @@ export default function App() {
     });
 
     try {
-      await apiSaveSurat(record);
+      await runTrackedMutation(() => apiSaveSurat(record));
       setApiError(null);
     } catch (err) {
       setApiError(err instanceof Error ? err.message : 'Gagal menyimpan surat ke server D1.');
@@ -268,7 +342,7 @@ export default function App() {
     if (selectedSuratId === id) setSelectedSuratId(null);
 
     try {
-      await apiDeleteSurat(id);
+      await runTrackedMutation(() => apiDeleteSurat(id));
       setApiError(null);
     } catch (err) {
       setApiError(err instanceof Error ? err.message : 'Gagal menghapus surat di server D1.');
@@ -286,7 +360,7 @@ export default function App() {
     });
 
     try {
-      await apiSaveSuratTugas(record);
+      await runTrackedMutation(() => apiSaveSuratTugas(record));
       setApiError(null);
     } catch (err) {
       setApiError(
@@ -306,7 +380,7 @@ export default function App() {
     if (selectedSuratTugasId === id) setSelectedSuratTugasId(null);
 
     try {
-      await apiDeleteSuratTugas(id);
+      await runTrackedMutation(() => apiDeleteSuratTugas(id));
       setApiError(null);
     } catch (err) {
       setApiError(
@@ -326,7 +400,7 @@ export default function App() {
     });
 
     try {
-      await apiSaveLaporanKegiatan(record);
+      await runTrackedMutation(() => apiSaveLaporanKegiatan(record));
       setApiError(null);
     } catch (err) {
       setApiError(
@@ -343,7 +417,7 @@ export default function App() {
     if (selectedLaporanKegiatanId === id) setSelectedLaporanKegiatanId(null);
 
     try {
-      await apiDeleteLaporanKegiatan(id);
+      await runTrackedMutation(() => apiDeleteLaporanKegiatan(id));
       setApiError(null);
     } catch (err) {
       setApiError(
@@ -373,7 +447,7 @@ export default function App() {
     }));
 
     try {
-      await apiUpdateRtlStatus(notulenId, rtlId, status);
+      await runTrackedMutation(() => apiUpdateRtlStatus(notulenId, rtlId, status));
       setApiError(null);
     } catch (err) {
       setApiError(err instanceof Error ? err.message : 'Gagal memperbarui status RTL di D1.');
@@ -382,8 +456,10 @@ export default function App() {
 
   const handleImportStore = async (imported: PuskesmasArchiveStore) => {
     try {
-      const fresh = await apiImportArchive(imported);
-      setStore(fresh);
+      await runTrackedMutation(async () => {
+        const fresh = await apiImportArchive(imported);
+        setStore(fresh);
+      });
       setApiError(null);
     } catch (err) {
       setApiError(err instanceof Error ? err.message : 'Gagal mengimpor data ke server D1.');
@@ -392,8 +468,10 @@ export default function App() {
 
   const handleResetSample = async () => {
     try {
-      const fresh = await apiResetArchive();
-      setStore(fresh);
+      await runTrackedMutation(async () => {
+        const fresh = await apiResetArchive();
+        setStore(fresh);
+      });
       setApiError(null);
     } catch (err) {
       setApiError(err instanceof Error ? err.message : 'Gagal mengatur ulang data di server D1.');
@@ -401,8 +479,10 @@ export default function App() {
   };
 
   const handleSaveProfile = async (nextProfile: PuskesmasProfile) => {
-    const saved = await apiSaveProfile(nextProfile);
-    setProfile(saved);
+    await runTrackedMutation(async () => {
+      const saved = await apiSaveProfile(nextProfile);
+      setProfile(saved);
+    });
     setApiError(null);
   };
 
@@ -507,14 +587,29 @@ export default function App() {
             </nav>
           </div>
 
-          <button
-            type="button"
-            onClick={handlePrimaryHeaderAction}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-teal-800 whitespace-nowrap shrink-0"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            {primaryActionLabel}
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => void loadArchiveData({ silent: true })}
+              disabled={isSyncing}
+              title="Sinkronkan data terbaru dari server"
+              aria-label="Segarkan data"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap shrink-0"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin text-teal-700' : ''}`}
+              />
+              <span className="hidden sm:inline">Segarkan</span>
+            </button>
+            <button
+              type="button"
+              onClick={handlePrimaryHeaderAction}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-teal-800 whitespace-nowrap shrink-0"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              {primaryActionLabel}
+            </button>
+          </div>
         </header>
 
         <main className="no-print mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8">
